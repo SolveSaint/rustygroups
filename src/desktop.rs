@@ -277,10 +277,11 @@ mod tests {
         std::fs::write(&f, "x").unwrap();
         assert!(run(format!("\"{}\" /inheritance:r /grant:r \"{user}:(DE,DC)\" *S-1-5-4:(RX)", f.display())));
         // (an administrator's program may do it anyway, as on GitHub's build machine)
-        assert!(unsafe { IsUserAnAdmin() }.as_bool() || !hide(&f), "without the grant Windows refuses");
+        let admin = unsafe { IsUserAnAdmin() }.as_bool();
+        assert!(admin || !hide(&f), "without the grant Windows refuses");
         assert!(run(grant(&f, &user)));
         assert!(hide(&f) && show(&f, false));
-        assert!(std::fs::write(&f, "y").is_err(), "the contents stay protected");
+        assert!(admin || std::fs::write(&f, "y").is_err(), "the contents stay protected");
         std::fs::remove_file(&f).unwrap();
     }
 
