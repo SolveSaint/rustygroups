@@ -1,0 +1,44 @@
+<img src="assets/rustygroups-256.png" width="96" alt="">
+
+# RustyGroups
+
+O zonă cu nume pe desktop, care grupează scurtături și fișiere. Este gândită ca addon pentru
+[rustyfiles](https://github.com/gelenmedya/rustyfiles): un program separat, care stă imediat deasupra desktopului desenat de
+rustyfiles (sau de Explorer) și sub toate celelalte ferestre, inclusiv după Win+D.
+
+[English](README.md)
+
+## Folosire
+
+- **Mutare:** trage de titlu. Aproape de marginea ecranului sau de altă zonă, zona se lipește de ea; tragi mai departe și se dezlipește. **Redimensionare:** trage de margini. Lățimea se oprește la un număr întreg de coloane, minimum una.
+- **Ordine:** trage iconița în alt loc din zonă; o linie albastră arată unde ajunge. La fel când vine de pe desktop sau din altă zonă.
+  O zonă care arată un folder rămâne în ordine alfabetică.
+- **Adăugare:** trage iconițe de pe desktop în zonă. Fișierele **rămân în folderul Desktop**; zona doar le ascunde de pe desktop
+  (atributele „ascuns” și „sistem”), ca să nu apară de două ori.
+- **This PC, Coșul de reciclare și scurtăturile tuturor utilizatorilor:** clic dreapta › Adaugă de pe desktop. (rustyfiles nu le lasă
+  trase în afara desktopului.) Cele de sistem se ascund prin setarea Windows „Desktop icon settings”; cele din
+  `C:\Users\Public\Desktop` cer o dată acordul administratorului, care dă contului tău doar dreptul de a le schimba atributele.
+- **Mărimea iconițelor** este cea de pe desktop și se schimbă odată cu ea.
+- **Scoatere:** trage iconița înapoi pe desktop, sau clic dreapta › Scoate din zonă. Un fișier tras în alt program sau folder iese și
+  el din zonă.
+- **Deschidere:** dublu clic. Folderele se deschid în rustyfiles.
+- **Mai multe zone:** clic dreapta pe o zonă › Zonă nouă. Fiecare are numele, poziția, opacitatea și modul ei. O iconiță se trage
+  direct dintr-o zonă în alta. Clic dreapta › Șterge zona readuce fișierele ei pe desktop; ultima zonă nu se poate șterge.
+- **Pornire automată:** clic dreapta › Pornește odată cu Windows. Oprită de la început; la dezinstalare se șterge singură.
+- **Limba:** clic dreapta › Limbă (Language). Automat înseamnă limba din rustyfiles, apoi cea din Windows.
+- **Redenumire:** clic dreapta › Redenumește… (Enter păstrează, Esc renunță).
+- **Opacitate:** clic dreapta › Opacitate, de la 0% la 100%. Se schimbă doar fundalul, nu și iconițele.
+- **Strângere la titlu:** dublu clic pe titlu sau din meniu. Zona strânsă se deschide cât timp mouse-ul e pe ea.
+- **Ascundere:** clic dreapta › Ascunde până trece mouse-ul. Din zonă rămâne doar un contur slab până ajunge mouse-ul (sau un fișier
+  tras) în locul ei. Dacă ai uitat unde e, pornește programul încă o dată: apare câteva secunde.
+- **Clic dreapta › Arată un folder…:** zona afișează un folder în locul grupării; ce tragi atunci în ea se **mută** în acel folder (cu
+  Ctrl se copiază).
+
+La închidere (și la închiderea Windows) iconițele redevin vizibile pe desktop. Dacă programul a fost oprit forțat,
+`rustygroups.exe --quit` sau următoarea pornire le readuce sub control.
+
+Iconițele grupate rămân ascunse și cu „afișează fișierele ascunse” pornit; apar estompate pe desktop doar dacă se afișează și fișierele
+de sistem protejate. O scurtătură a tuturor
+utilizatorilor nu se vede pe desktop la niciunul dintre ei cât timp este într-o zonă.
+
+Setările sunt în `%APPDATA%\rustygroups\config.json`.
