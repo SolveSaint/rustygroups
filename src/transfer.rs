@@ -237,7 +237,9 @@ mod tests {
     #[test]
     fn a_dropped_file_is_moved_or_copied_and_the_source_is_never_told_to_delete() {
         use windows::Win32::UI::WindowsAndMessaging::{PeekMessageW, MSG, PM_REMOVE, WM_APP};
-        let base = std::env::temp_dir().join(format!("rustygroups-drop-{}", std::process::id()));
+        // (Windows answers with the long names, and the folder may be given to us with a short one)
+        let temp = std::env::temp_dir().canonicalize().unwrap();
+        let base = PathBuf::from(temp.to_string_lossy().trim_start_matches(r"\\?\")).join(format!("rustygroups-drop-{}", std::process::id()));
         let (from, zone) = (base.join("desktop"), base.join("zonă"));
         std::fs::create_dir_all(&from).unwrap();
         std::fs::create_dir_all(&zone).unwrap();
