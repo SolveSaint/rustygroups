@@ -124,6 +124,7 @@ struct App {
     /// The size of the desktop's pictures.
     icon: i32,
     under: material::Under,
+    flush: Edges,
     press: Option<Press>,
     settle: u32,
     motion: anim::Motion,
@@ -157,6 +158,22 @@ fn with<R>(hwnd: HWND, f: impl FnOnce(&mut App) -> R) -> Option<R> {
 
 fn windows() -> Vec<HWND> {
     ZONES.with(|z| z.try_borrow().map(|z| z.iter().map(|a| HWND(a.hwnd as *mut _)).collect()).unwrap_or_default())
+}
+
+/// Repaint only zones whose exposed sides changed, including the old neighbour
+/// when two zones come apart. Use actual visible heights during a roll.
+fn refresh_joins() {
+    let all = windows();
+    let rects: Vec<_> = all.iter().filter_map(|&h| with(h, |a| a.visible(scale(h)))).collect();
+    for (h, &r) in all.into_iter().zip(&rects) {
+        let flush = geom::contacts(r, area(r), &rects);
+        with(h, |a| {
+            if a.flush != flush {
+                a.flush = flush;
+                a.draw(h);
+            }
+        });
+    }
 }
 
 /// Whether `hwnd` is a zone of ours that groups files.
@@ -277,6 +294,7 @@ impl App {
             hwnd,
             &paint::Scene {
                 at: (place.x, place.y),
+                flush: self.flush,
                 options: &self.cfg.options,
                 opacity,
                 material,
@@ -577,12 +595,16 @@ fn named(hwnd: HWND, keep: bool) {
 
 /// The nearest monitor's work area.
 fn area(r: Rect) -> Rect {
+    monitor_bounds(r).0
+}
+
+fn monitor_bounds(r: Rect) -> (Rect, Rect) {
     unsafe {
         let m = MonitorFromRect(&RECT { left: r.x, top: r.y, right: r.x + r.w, bottom: r.y + r.h }, MONITOR_DEFAULTTONEAREST);
         let mut i = MONITORINFO { cbSize: std::mem::size_of::<MONITORINFO>() as u32, ..Default::default() };
         let _ = GetMonitorInfoW(m, &mut i);
-        let a = i.rcWork;
-        Rect { x: a.left, y: a.top, w: a.right - a.left, h: a.bottom - a.top }
+        let rect = |a: RECT| Rect { x: a.left, y: a.top, w: a.right - a.left, h: a.bottom - a.top };
+        (rect(i.rcWork), rect(i.rcMonitor))
     }
 }
 
@@ -841,6 +863,7 @@ fn delete(hwnd: HWND) {
         unsafe {
             let _ = DestroyWindow(hwnd);
         }
+        refresh_joins();
     }
 }
 
@@ -929,17 +952,22 @@ fn mouse_move(hwnd: HWND, p: POINT) {
             .map(|a| a.cfg.rect().visible(a.rest(scale(HWND(a.hwnd as *mut _))), a.cfg.options.bottom))
             .collect()
     });
+    let targets = |r| {
+        let (area, screen) = monitor_bounds(r);
+        geom::SnapTargets { area, screen, others: &others, reach }
+    };
     let moved = with(hwnd, |a| match a.press {
         Some(Press::Move { from, start }) => {
             // from where the pointer is, not from where the zone stuck: a further pull frees it
             let r = Rect { x: start.x + now.x - from.x, y: start.y + now.y - from.y, ..start };
             let short = r.visible(a.rest(s), a.cfg.options.bottom);
-            let snap = geom::stick(short, short.h, area(r), &others, reach);
+            let snap = targets(short).stick(short, &a.cfg.options);
             Some(Rect { x: snap.x, y: r.y + snap.y - short.y, ..r })
         }
         Some(Press::Size { from, start, edges }) => {
-            let r = geom::resize(start, edges, now.x - from.x, now.y - from.y, (88.0 * s) as i32, (geom::MIN_H as f32 * s) as i32);
-            Some(geom::stick_edge(r, edges, area(r), &others, reach, (geom::MIN_H as f32 * s) as i32))
+            let (min_w, min_h) = ((88.0 * s) as i32, (geom::MIN_H as f32 * s) as i32);
+            let r = geom::resize(start, edges, now.x - from.x, now.y - from.y, min_w, min_h);
+            Some(targets(r).stick_edge(r, edges, min_w, min_h, &a.cfg.options))
         }
         _ => None,
     })
@@ -956,6 +984,7 @@ fn mouse_move(hwnd: HWND, p: POINT) {
             let shown = with(hwnd, |a| a.visible(s)).unwrap_or(r);
             let _ = SetWindowPos(hwnd, None, shown.x, shown.y, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
         }
+        refresh_joins();
         return;
     }
     let drag = with(hwnd, |a| match a.press {
@@ -1096,6 +1125,7 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
                     a.draw(hwnd);
                 }
             });
+            refresh_joins();
         }
         WM_TIMER => {
             if wp.0 == TIMER_SLOW {
@@ -1211,6 +1241,7 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
             }
         }
         WM_DISPLAYCHANGE => bring_into_view(hwnd),
+        WM_SETTINGCHANGE if wp.0 as u32 == SPI_SETWORKAREA.0 => bring_into_view(hwnd),
         WM_SETTINGCHANGE if wp.0 as u32 == SPI_SETDESKWALLPAPER.0 => {
             with(hwnd, |a| a.stir(hwnd));
         }
@@ -1219,6 +1250,7 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
                 a.watch(hwnd);
                 a.draw(hwnd);
             });
+            refresh_joins();
         }
         WM_SETCURSOR => {
             let mut p = cursor();
@@ -1354,6 +1386,7 @@ fn bring_into_view(hwnd: HWND) {
         a.cfg.set_rect(r);
         a.draw(hwnd);
     });
+    refresh_joins();
     if cfg!(test) {
         return;
     }
@@ -1427,6 +1460,7 @@ fn create(cfg: Zone) -> Result<HWND, String> {
             scroll: 0,
             icon: desktop::icon_size().unwrap_or(48),
             under: Default::default(),
+            flush: Edges::default(),
             press: None,
             settle: 0,
             motion: anim::Motion::new(),

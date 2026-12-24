@@ -16,12 +16,13 @@ In rustyfiles' look, here HyperGlass in its dark theme and Acrylic in its light 
 
 ## Use
 
-- **Move:** drag the title. Near an edge of the screen or another zone it sticks; drag further and it comes free.
-  **Size:** drag the edges freely. Right-click › Window settings › Lock position and size to keep a zone in place.
+- Drag the title to move a group or drag its edges to resize it. All four sides snap flush. Drag farther to pull free.
+  Right-click the group and open **Window settings → Snap to** to toggle **Taskbar**, **Screen edges** and **Other groups** independently.
+  All three are on by default. **Lock position and size** keeps the group in place.
 - **Title bar:** choose Top or Bottom in Window settings. Double-click the title to collapse toward that edge.
 - **Corners:** turn off **Rounded corners** in Window settings for square edges, including when collapsed.
 - **View:** choose Icons, List or Details. In a folder, click a column heading to sort by name, size or date modified.
-- **Appearance:** each zone can override icon size, spacing, font, colors and opacity in Window settings.
+- **Icon size**, **Label size** and **Title size** apply to the entire group. Each group can also have its own spacing, font, colors and opacity.
 - **Add:** drag icons from the desktop into the zone. The files **stay in the Desktop folder**; the zone only hides them on the desktop
   (the attributes "hidden" and "system"), so they do not show twice.
 - **This PC, the Recycle Bin and the shortcuts of all users:** right click › Add from the desktop. (rustyfiles does not let them be

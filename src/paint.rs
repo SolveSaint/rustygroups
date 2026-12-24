@@ -13,6 +13,7 @@ use windows::Win32::UI::WindowsAndMessaging::{UpdateLayeredWindow, ULW_ALPHA};
 pub struct Scene<'a> {
     /// Where the window goes, together with its new picture, so a resize from the left or the top does not jump.
     pub at: (i32, i32),
+    pub flush: crate::geom::Edges,
     pub options: &'a Options,
     /// The background, 0..=1.
     pub opacity: f32,
@@ -156,7 +157,11 @@ fn seen(i: Ink, least: f32) -> f32 {
 
 /// Keep the painted frame and the material window behind it in sync.
 pub fn corner_radius(layout: &Layout, options: &Options, material: bool) -> f32 {
-    if options.square_corners { 0.0 } else { layout.px(if material { 8 } else { 10 }) as f32 }
+    if options.square_corners {
+        0.0
+    } else {
+        layout.px(if material { 8 } else { 10 }) as f32
+    }
 }
 
 fn shapes(c: &mut Canvas, s: &Scene) {
@@ -166,7 +171,11 @@ fn shapes(c: &mut Canvas, s: &Scene) {
     let whole = Rect { x: 0, y: 0, w: l.w, h: l.h };
     let radius = corner_radius(l, s.options, s.material);
     let line = l.px(1).max(1);
-    let inner = Rect { x: line, y: line, w: l.w - 2 * line, h: l.h - 2 * line };
+    // Carry the fill to every contacting edge. Keep the entire drop indicator.
+    let inset = |joined: bool| if joined && !s.drop { 0 } else { line };
+    let (left, right) = (inset(s.flush.left), inset(s.flush.right));
+    let (top, bottom) = (inset(s.flush.top), inset(s.flush.bottom));
+    let inner = Rect { x: left, y: top, w: l.w - left - right, h: l.h - top - bottom };
     // the outline is the larger shape showing around the smaller one
     let (line_rgb, line_alpha) = if s.drop { (s.look.accent, 0.75) } else { (s.look.border.rgb, seen(s.look.border, 0.22)) };
     c.round(whole, radius, line_rgb, between(TRACE_LINE, line_alpha), 0);
@@ -179,7 +188,9 @@ fn shapes(c: &mut Canvas, s: &Scene) {
     };
     c.round(inner, inner_radius, fill, between(TRACE_FILL, alpha), 0);
     if let Some(rgb) = s.options.header {
-        let r = Rect { x: line, y: l.title_y() + line, w: inner.w, h: l.title_h() - 2 * line };
+        let t = if l.title_y() == 0 { top } else { line };
+        let b = if l.title_y() + l.title_h() == l.h { bottom } else { line };
+        let r = Rect { x: left, y: l.title_y() + t, w: inner.w, h: l.title_h() - t - b };
         c.round(r, inner_radius, rgb, s.seen * s.opacity, 0);
     }
     if content == 0.0 {
@@ -385,28 +396,65 @@ mod tests {
             for h in [30, 110] {
                 for material in [false, true] {
                     let layout = Layout {
-                        columns: [200, 75, 150], column_height: 20, bottom, locked: true, view: View::Icons, gap: None,
-                        custom_width: None, header: Some(30), w: 128, h, scale: 1.0, icon: 32, text: 100, count: 0, scroll: 0,
+                        columns: [200, 75, 150],
+                        column_height: 20,
+                        bottom,
+                        locked: true,
+                        view: View::Icons,
+                        gap: None,
+                        custom_width: None,
+                        header: Some(30),
+                        w: 128,
+                        h,
+                        scale: 1.0,
+                        icon: 32,
+                        text: 100,
+                        count: 0,
+                        scroll: 0,
                     };
                     for square_corners in [false, true] {
                         let options = Options { square_corners, header: Some(0xabcdef), ..Default::default() };
                         let scene = Scene {
-                            at: (0, 0), options: &options, opacity: 1.0, material, seen: 1.0, content: if h == 30 { 0.0 } else { 1.0 },
-                            layout, look: &look, title: "", items: &[], cells: &[], note: None, hover: None, selected: None,
-                            drop: false, mark: None,
+                            at: (0, 0),
+                            flush: Default::default(),
+                            options: &options,
+                            opacity: 1.0,
+                            material,
+                            seen: 1.0,
+                            content: if h == 30 { 0.0 } else { 1.0 },
+                            layout,
+                            look: &look,
+                            title: "",
+                            items: &[],
+                            cells: &[],
+                            note: None,
+                            hover: None,
+                            selected: None,
+                            drop: false,
+                            mark: None,
                         };
                         let mut px = vec![0; (128 * h) as usize];
                         shapes(&mut Canvas { w: 128, h, px: &mut px }, &scene);
                         for y in [0, h as usize - 1] {
                             for x in [0, 127] {
                                 assert_eq!(px[y * 128 + x] != 0, square_corners);
-                                if square_corners { assert_eq!(px[y * 128 + x], px[y * 128 + 64]); }
+                                if square_corners {
+                                    assert_eq!(px[y * 128 + x], px[y * 128 + 64]);
+                                }
                             }
                         }
                         if square_corners {
                             let y = (layout.title_y() + 1) as usize;
                             assert_eq!(px[y * 128 + 1], 0xffabcdef);
                             assert_eq!(px[y * 128 + 126], 0xffabcdef);
+                            let flush = crate::geom::Edges { top: true, bottom: true, left: true, right: true };
+                            px.fill(0);
+                            shapes(&mut Canvas { w: 128, h, px: &mut px }, &Scene { flush, ..scene });
+                            for (edge, inside) in [(0, 1), (h as usize - 1, h as usize - 2)] {
+                                for x in [0, 64, 127] {
+                                    assert_eq!(px[edge * 128 + x], px[inside * 128 + 64]);
+                                }
+                            }
                         }
                     }
                 }

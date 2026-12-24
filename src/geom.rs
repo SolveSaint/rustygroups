@@ -163,6 +163,26 @@ impl Layout {
     fn pad(&self) -> i32 {
         self.gap.map(|_| self.gap_px()).unwrap_or(self.px(8))
     }
+    /// Separate the first icon row from the frame. Use existing slack before
+    /// adding scroll range, so a single short row can still fit exactly.
+    fn row_inset(&self) -> i32 {
+        if self.view != View::Icons || self.count == 0 {
+            return 0;
+        }
+        let desired = (self.px(8) - self.gap_px()).max(0);
+        let spare = self.end() - self.top() - self.rows_height();
+        if spare >= 0 {
+            desired.min(spare)
+        } else {
+            desired
+        }
+    }
+    fn rows_height(&self) -> i32 {
+        ((self.count as i32 + self.cols() - 1) / self.cols()) * self.cell_h()
+    }
+    fn first_row(&self) -> i32 {
+        self.top() + self.row_inset() - self.scroll
+    }
     /// Around the picture there is as much room as on the desktop of rustyfiles (76 x 82 for a picture of 32).
     pub fn cell_h(&self) -> i32 {
         if self.view != View::Icons {
@@ -205,13 +225,13 @@ impl Layout {
     /// Where something let go at (`x`, `y`) goes: before which item (`count`: after the last), and the line that shows it.
     pub fn grid_at(&self, x: i32, y: i32) -> usize {
         let col = ((x - self.pad()) / self.cell_w()).clamp(0, self.cols() - 1);
-        let row = (y - self.top() + self.scroll).max(0) / self.cell_h();
+        let row = (y - self.first_row()).max(0) / self.cell_h();
         (row * self.cols() + col) as usize
     }
     pub fn slot(&self, x: i32, y: i32) -> (usize, Rect) {
         let (cols, cw, ch, n) = (self.cols(), self.cell_w(), self.cell_h(), self.count as i32);
-        let down = y - self.top() + self.scroll;
-        let top = |row: i32| self.top() + row * ch - self.scroll;
+        let down = y - self.first_row();
+        let top = |row: i32| self.first_row() + row * ch;
         let thick = self.px(3).max(2);
         if cols == 1 {
             // one under the other: above or below, not left or right
@@ -223,12 +243,16 @@ impl Layout {
         ((row * cols + col) as usize, Rect { x: self.pad() + col * cw - thick / 2, y: top(row) + self.px(4), w: thick, h: ch - self.px(8) })
     }
     pub fn max_scroll(&self) -> i32 {
-        let rows = (self.count as i32 + self.cols() - 1) / self.cols();
-        (rows * self.cell_h() + self.pad() - (self.end() - self.top())).max(0)
+        let extra = self.rows_height() + self.row_inset() - (self.end() - self.top());
+        if self.view == View::Icons && extra <= 0 {
+            0
+        } else {
+            (extra + self.pad()).max(0)
+        }
     }
     pub fn cell(&self, i: usize) -> Rect {
         let (col, row) = (i as i32 % self.cols(), i as i32 / self.cols());
-        Rect { x: self.pad() + col * self.cell_w(), y: self.top() + row * self.cell_h() - self.scroll, w: self.cell_w(), h: self.cell_h() }
+        Rect { x: self.pad() + col * self.cell_w(), y: self.first_row() + row * self.cell_h(), w: self.cell_w(), h: self.cell_h() }
     }
     pub fn hit(&self, x: i32, y: i32) -> Hit {
         let e = self.px(6);
@@ -290,32 +314,92 @@ fn meet(a: i32, a_len: i32, b: i32, b_len: i32, reach: i32) -> bool {
     a <= b + b_len + reach && b <= a + a_len + reach
 }
 
-/// A moved zone sticks to the edges of `area` and of the zones beside it, and lines up with those. `rest`: its height when the pointer
-/// is away (a rolled up zone is only a title then); `others` have theirs.
-pub fn stick(r: Rect, rest: i32, area: Rect, others: &[Rect], reach: i32) -> Rect {
-    let mut r = r;
-    let beside = others.iter().filter(|o| meet(r.y, rest, o.y, o.h, reach));
-    let xs = beside.flat_map(|o| [o.x + o.w, o.x - r.w, o.x, o.x + o.w - r.w]).chain([area.x, area.x + area.w - r.w]);
-    r.x = pull(r.x, reach, xs);
-    let near = others.iter().filter(|o| meet(r.x, r.w, o.x, o.w, reach));
-    let ys = near.flat_map(|o| [o.y + o.h, o.y - rest, o.y, o.y + o.h - rest]).chain([area.y, area.y + area.h - r.h]);
-    r.y = pull(r.y, reach, ys);
-    r
+/// A monitor's inset work-area sides belong to the taskbar (or another
+/// reserved app bar). The other sides coincide with the screen edges.
+pub struct SnapTargets<'a> {
+    pub area: Rect,
+    pub screen: Rect,
+    pub others: &'a [Rect],
+    pub reach: i32,
 }
 
-/// The same for the top or bottom edge a resize moves. (The width goes from column to column.)
-pub fn stick_edge(r: Rect, edges: Edges, area: Rect, others: &[Rect], reach: i32, min_h: i32) -> Rect {
-    let near = others.iter().filter(|o| meet(r.x, r.w, o.x, o.w, reach));
-    let ys = near.flat_map(|o| [o.y, o.y + o.h]).chain([area.y, area.y + area.h]);
-    let end = r.y + r.h;
-    if edges.top {
-        let y = pull(r.y, reach, ys.filter(|y| end - y >= min_h));
-        Rect { y, h: end - y, ..r }
-    } else if edges.bottom {
-        Rect { h: pull(end, reach, ys.filter(|y| y - r.y >= min_h)) - r.y, ..r }
-    } else {
+impl SnapTargets<'_> {
+    fn sides(&self, options: &crate::options::Options) -> Edges {
+        let (a, s) = (self.area, self.screen);
+        let enabled = |work, edge| if work == edge { !options.no_snap_screen } else { !options.no_snap_taskbar };
+        Edges {
+            left: enabled(a.x, s.x),
+            right: enabled(a.x + a.w, s.x + s.w),
+            top: enabled(a.y, s.y),
+            bottom: enabled(a.y + a.h, s.y + s.h),
+        }
+    }
+
+    fn active(&self, options: &crate::options::Options) -> (Rect, Edges, &[Rect], i32) {
+        (self.area, self.sides(options), if options.no_snap_groups { &[] } else { self.others }, self.reach)
+    }
+
+    /// Use the visible rectangle at rest, including the correct anchor for a collapsed title.
+    pub fn stick(&self, r: Rect, options: &crate::options::Options) -> Rect {
+        let (area, sides, others, reach) = self.active(options);
+        let mut r = r;
+        let beside = others.iter().filter(|o| meet(r.y, r.h, o.y, o.h, reach));
+        let xs = beside
+            .flat_map(|o| [o.x + o.w, o.x - r.w, o.x, o.x + o.w - r.w])
+            .chain(sides.left.then_some(area.x))
+            .chain(sides.right.then_some(area.x + area.w - r.w));
+        r.x = pull(r.x, reach, xs);
+        let near = others.iter().filter(|o| meet(r.x, r.w, o.x, o.w, reach));
+        let ys = near
+            .flat_map(|o| [o.y + o.h, o.y - r.h, o.y, o.y + o.h - r.h])
+            .chain(sides.top.then_some(area.y))
+            .chain(sides.bottom.then_some(area.y + area.h - r.h));
+        r.y = pull(r.y, reach, ys);
         r
     }
+
+    /// Snap only the edges being dragged, preserving the opposite edges and minimum size.
+    pub fn stick_edge(&self, mut r: Rect, edges: Edges, min_w: i32, min_h: i32, options: &crate::options::Options) -> Rect {
+        let (area, sides, others, reach) = self.active(options);
+        let right = r.x + r.w;
+        let beside = others.iter().filter(|o| meet(r.y, r.h, o.y, o.h, reach));
+        let xs = beside.flat_map(|o| [o.x, o.x + o.w]).chain(sides.left.then_some(area.x)).chain(sides.right.then_some(area.x + area.w));
+        if edges.left {
+            r.x = pull(r.x, reach, xs.filter(|x| right - x >= min_w));
+            r.w = right - r.x;
+        } else if edges.right {
+            r.w = pull(right, reach, xs.filter(|x| x - r.x >= min_w)) - r.x;
+        }
+        let near = others.iter().filter(|o| meet(r.x, r.w, o.x, o.w, reach));
+        let ys = near.flat_map(|o| [o.y, o.y + o.h]).chain(sides.top.then_some(area.y)).chain(sides.bottom.then_some(area.y + area.h));
+        let end = r.y + r.h;
+        if edges.top {
+            let y = pull(r.y, reach, ys.filter(|y| end - y >= min_h));
+            Rect { y, h: end - y, ..r }
+        } else if edges.bottom {
+            Rect { h: pull(end, reach, ys.filter(|y| y - r.y >= min_h)) - r.y, ..r }
+        } else {
+            r
+        }
+    }
+}
+
+/// Sides that meet the work area or a visible neighbour. Point contact alone
+/// does not join two sides. Windows rectangles have exclusive right/bottom edges.
+pub fn contacts(r: Rect, area: Rect, others: &[Rect]) -> Edges {
+    let (right, bottom) = (r.x + r.w, r.y + r.h);
+    let mut e = Edges { left: r.x == area.x, top: r.y == area.y, right: right == area.x + area.w, bottom: bottom == area.y + area.h };
+    for o in others {
+        if r.y < o.y + o.h && o.y < bottom {
+            e.left |= r.x == o.x + o.w;
+            e.right |= right == o.x;
+        }
+        if r.x < o.x + o.w && o.x < right {
+            e.top |= r.y == o.y + o.h;
+            e.bottom |= bottom == o.y;
+        }
+    }
+    e
 }
 
 /// Where a new zone of `w` x `h` goes: the first place from the top left that touches none of `taken`; with none free, a step away
@@ -492,11 +576,82 @@ mod tests {
     }
 
     #[test]
+    fn top_padding_keeps_short_groups_scroll_free_and_hit_tests_aligned() {
+        for (w, h, count, bottom) in [(672, 214, 20, true), (314, 123, 4, false)] {
+            let l =
+                Layout { w, h, bottom, locked: true, custom_width: Some(60), gap: Some(3), header: Some(30), icon: 48, ..layout(count) };
+            assert_eq!(l.cell(0).y + l.gap_px(), l.top() + 8);
+            assert_eq!(l.max_scroll(), 0);
+            for i in 0..count {
+                let cell = l.cell(i);
+                assert!(cell.y + cell.h <= l.end());
+                assert_eq!(l.hit(cell.x + 10, cell.y), Hit::Item(i));
+                assert_eq!(l.slot(cell.x, cell.y).0, i);
+            }
+        }
+    }
+
+    #[test]
+    fn taskbar_and_screen_targets_are_independent_on_secondary_monitors() {
+        let screen = Rect { x: -1920, y: 0, w: 1920, h: 1080 };
+        let area = Rect { h: 1032, ..screen };
+        let t = SnapTargets { area, screen, others: &[], reach: 12 };
+        let mut opt = crate::options::Options::default();
+        let r = Rect { x: -1914, y: 904, w: 314, h: 123 };
+        let edges = Edges { left: true, bottom: true, ..Default::default() };
+        assert_eq!(t.stick(r, &opt), Rect { x: -1920, y: 909, ..r });
+        assert_eq!(t.stick_edge(r, edges, 88, 72, &opt), Rect { x: -1920, w: 320, h: 128, ..r });
+        opt.no_snap_taskbar = true;
+        assert_eq!(t.stick(r, &opt), Rect { x: -1920, ..r });
+        opt.no_snap_screen = true;
+        assert_eq!(t.stick_edge(r, edges, 88, 72, &opt), r);
+        opt.no_snap_taskbar = false;
+        assert_eq!(t.stick(r, &opt), Rect { y: 909, ..r });
+        for (area, side) in [
+            (Rect { x: -1872, w: 1872, ..screen }, Edges { left: true, ..Default::default() }),
+            (Rect { w: 1872, ..screen }, Edges { right: true, ..Default::default() }),
+            (Rect { y: 48, h: 1032, ..screen }, Edges { top: true, ..Default::default() }),
+            (area, Edges { bottom: true, ..Default::default() }),
+        ] {
+            assert_eq!(SnapTargets { area, ..t }.sides(&opt), side);
+        }
+    }
+
+    #[test]
+    fn neighbouring_groups_meet_on_all_sides_when_moving_and_resizing() {
+        let area = Rect { x: 0, y: 0, w: 1920, h: 1032 };
+        let center = Rect { x: 500, y: 300, w: 200, h: 200 };
+        let t = SnapTargets { area, screen: area, others: &[center], reach: 12 };
+        let off = crate::options::Options { no_snap_groups: true, ..Default::default() };
+        for (x, y, side) in [
+            (395, 350, Edges { right: true, ..Default::default() }),
+            (705, 350, Edges { left: true, ..Default::default() }),
+            (550, 195, Edges { bottom: true, ..Default::default() }),
+            (550, 505, Edges { top: true, ..Default::default() }),
+        ] {
+            let r = Rect { x, y, w: 100, h: 100 };
+            assert_eq!(t.stick(r, &off), r);
+            assert_eq!(t.stick_edge(r, side, 88, 72, &off), r);
+            let moved = t.stick(r, &Default::default());
+            let sized = t.stick_edge(r, side, 88, 72, &Default::default());
+            for result in [moved, sized] {
+                assert_eq!(contacts(result, area, t.others), side);
+            }
+        }
+        let corner_only = Rect { x: 300, y: 100, ..center };
+        assert!(!contacts(corner_only, area, t.others).any());
+        let narrow = Rect { x: 417, y: 350, w: 89, h: 100 };
+        assert_eq!(t.stick_edge(narrow, Edges { right: true, ..Default::default() }, 88, 72, &Default::default()), narrow);
+    }
+
+    #[test]
     fn a_moved_zone_sticks_to_the_screen_and_to_its_neighbours() {
         let a = Rect { x: 0, y: 0, w: 1920, h: 1040 };
         let o = [Rect { x: 500, y: 300, w: 244, h: 200 }];
+        let targets = SnapTargets { area: a, screen: a, others: &o, reach: 12 };
+        let opt = Default::default();
         let put = |x, y| {
-            let r = stick(Rect { x, y, w: 100, h: 150 }, 150, a, &o, 12);
+            let r = targets.stick(Rect { x, y, w: 100, h: 150 }, &opt);
             (r.x, r.y, r.w, r.h)
         };
         assert_eq!(put(9, -8), (0, 0, 100, 150));
@@ -507,20 +662,22 @@ mod tests {
         assert_eq!(put(757, 400), (757, 400, 100, 150), "out of reach");
         assert_eq!(put(752, 700), (752, 700, 100, 150), "beside nothing there");
         // rolled up, it goes above a neighbour by its title alone
-        assert_eq!(stick(Rect { x: 500, y: 262, w: 100, h: 150 }, 32, a, &o, 12).y, 268);
+        assert_eq!(targets.stick(Rect { x: 500, y: 262, w: 100, h: 32 }, &opt).y, 268);
     }
 
     #[test]
     fn a_resized_zone_sticks_with_the_moved_edge_only() {
         let a = Rect { x: 0, y: 0, w: 1920, h: 1040 };
         let o = [Rect { x: 500, y: 300, w: 244, h: 200 }];
+        let targets = SnapTargets { area: a, screen: a, others: &o, reach: 12 };
+        let opt = Default::default();
         let (top, bottom) = (Edges { top: true, ..Default::default() }, Edges { bottom: true, ..Default::default() });
         let r = Rect { x: 744, y: 200, w: 100, h: 292 };
-        assert_eq!(stick_edge(r, bottom, a, &o, 12, 110), Rect { h: 300, ..r });
-        assert_eq!(stick_edge(Rect { y: 5, ..r }, top, a, &o, 12, 110), Rect { y: 0, h: 297, ..r });
-        assert_eq!(stick_edge(r, Edges { right: true, ..Default::default() }, a, &o, 12, 110), r);
+        assert_eq!(targets.stick_edge(r, bottom, 88, 110, &opt), Rect { h: 300, ..r });
+        assert_eq!(targets.stick_edge(Rect { y: 5, ..r }, top, 88, 110, &opt), Rect { y: 0, h: 297, ..r });
+        assert_eq!(targets.stick_edge(r, Edges { right: true, ..Default::default() }, 88, 110, &opt), r);
         let small = Rect { y: 190, h: 112, ..r };
-        assert_eq!(stick_edge(small, bottom, a, &o, 12, 111), small, "never below the least height");
+        assert_eq!(targets.stick_edge(small, bottom, 88, 111, &opt), small, "never below the least height");
     }
 
     #[test]

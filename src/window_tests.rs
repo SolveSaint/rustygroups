@@ -167,6 +167,45 @@ fn hidden_desktop_windows() {
         assert_eq!(changed[0].rect(), zone.rect());
         assert!(settings::handle(h, 37));
         assert_eq!(config::load(&dir).unwrap()[0], zone);
+        let original = config::load(&dir).unwrap();
+        for id in 60..=62 {
+            assert!(settings::handle(h, id));
+            let saved = config::load(&dir).unwrap();
+            let o = &saved[0].options;
+            let flags = [o.no_snap_taskbar, o.no_snap_screen, o.no_snap_groups];
+            let old = &zone.options;
+            let previous = [old.no_snap_taskbar, old.no_snap_screen, old.no_snap_groups];
+            for i in 0..3 {
+                assert_eq!(flags[i] != previous[i], i == id - 60);
+            }
+            assert!(settings::handle(h, id));
+            assert_eq!(config::load(&dir).unwrap(), original);
+        }
+        // Test the actual menu commands on a private copy. Check both ends
+        // of each size menu and every other zone's persisted settings.
+        for (icon_id, text_id, icon, text) in [(1001, 1081, 16, 9), (1010, 1090, 96, 24)] {
+            for id in [icon_id, text_id, text_id + 20] {
+                assert!(settings::handle(h, id));
+            }
+            let saved = config::load(&dir).unwrap();
+            assert_eq!(&saved[1..], &original[1..]);
+            assert_eq!(saved[0].options.title_size, Some(text));
+            assert_eq!(saved[0].rect(), zone.rect());
+            with(h, |a| {
+                let l = a.layout(1.0);
+                assert_eq!((l.icon(), l.with_text(0, 12)), (icon, text));
+                for i in 0..a.items.len() {
+                    assert_eq!(l.cell(i).h, l.cell_h());
+                }
+            });
+        }
+        with(h, |a| {
+            a.cfg = zone.clone();
+            a.watch(h);
+            a.save();
+            a.draw(h);
+        });
+        assert_eq!(config::load(&dir).unwrap(), original);
         if !zone.options.locked {
             settings::handle(h, 20);
         }

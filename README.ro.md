@@ -10,7 +10,10 @@ rustyfiles (sau de Explorer) și sub toate celelalte ferestre, inclusiv după Wi
 
 ## Folosire
 
-- **Mutare:** trage de titlu. Aproape de marginea ecranului sau de altă zonă, zona se lipește de ea; tragi mai departe și se dezlipește. **Redimensionare:** trage de margini. În **Window settings** poți bloca poziția și dimensiunea zonei.
+- Trage de titlu pentru a muta zona sau de margini pentru a o redimensiona. Toate cele patru laturi se pot alinia fără spații.
+  În **Window settings → Aliniere la** poți activa separat **Bara de activități**, **Marginile ecranului** și **Alte grupuri**.
+  Toate trei sunt active implicit. Trage mai departe pentru a desprinde zona. Poți bloca poziția și dimensiunea din **Window settings**.
+- **Icon size**, **Label size** și **Title size** se aplică întregii zone.
 - **Titlu:** alege marginea de sus sau de jos. La dublu clic, zona se strânge spre marginea aleasă.
 - **Colțuri:** dezactivează **Colțuri rotunjite** din Window settings pentru margini drepte, inclusiv când zona este strânsă.
 - **Vizualizare:** alege pictograme, listă sau detalii din **View**. Într-un folder, clic pe antetul unei coloane pentru sortare.

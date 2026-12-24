@@ -41,6 +41,11 @@ pub fn append(m: HMENU, z: &Zone) {
         });
         check(s, 23, "Center title", o.centered);
         check(s, 37, t("Rounded corners", "Colțuri rotunjite"), !o.square_corners);
+        submenu(s, t("Snap to", "Aliniere la"), |p| {
+            check(p, 60, t("Taskbar", "Bara de activități"), !o.no_snap_taskbar);
+            check(p, 61, t("Screen edges", "Marginile ecranului"), !o.no_snap_screen);
+            check(p, 62, t("Other groups", "Alte grupuri"), !o.no_snap_groups);
+        });
         submenu(s, "View", |p| {
             check(p, 24, "Icons", o.view == View::Icons);
             check(p, 25, "List", o.view == View::List);
@@ -132,6 +137,9 @@ fn change(z: &mut Zone, id: usize) {
         35 => o.positions.clear(),
         36 => o.recycle_bin = !o.recycle_bin,
         37 => o.square_corners = !o.square_corners,
+        60 => o.no_snap_taskbar = !o.no_snap_taskbar,
+        61 => o.no_snap_screen = !o.no_snap_screen,
+        62 => o.no_snap_groups = !o.no_snap_groups,
         32 => o.descending = !o.descending,
         33 => {
             o.sort = Sort::Size;
@@ -172,7 +180,7 @@ pub fn handle(hwnd: HWND, id: usize) -> bool {
         }
         return true;
     }
-    if !(20..=37).contains(&id) && !(50..=57).contains(&id) && !(1000..=1300).contains(&id) {
+    if !(20..=37).contains(&id) && !(50..=57).contains(&id) && !(60..=62).contains(&id) && !(1000..=1300).contains(&id) {
         return false;
     }
     with(hwnd, |a| {
@@ -199,6 +207,7 @@ pub fn handle(hwnd: HWND, id: usize) -> bool {
         a.save();
         a.draw(hwnd);
     });
+    refresh_joins();
     true
 }
 
