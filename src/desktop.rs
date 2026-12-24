@@ -27,6 +27,30 @@ const SYSTEM: [&str; 5] = [
     "::{5399E694-6CE5-4D6C-8FCE-1D8870FDCBA0}",
 ];
 
+/// Address the desktop shell view only. Never change selection in an open Explorer folder.
+pub(super) fn desktop_view() -> windows::core::Result<IFolderView> {
+    use windows::core::{Interface, VARIANT};
+    use windows::Win32::System::Com::{CoCreateInstance, IServiceProvider, CLSCTX_ALL};
+    unsafe {
+        let windows: IShellWindows = CoCreateInstance(&ShellWindows, None, CLSCTX_ALL)?;
+        let mut hwnd = 0;
+        let desktop = windows.FindWindowSW(&VARIANT::from(0i32), &VARIANT::default(), SWC_DESKTOP, &mut hwnd, SWFO_NEEDDISPATCH)?;
+        let service: IServiceProvider = desktop.cast()?;
+        let browser: IShellBrowser = service.QueryService(&SID_STopLevelBrowser)?;
+        browser.QueryActiveShellView()?.cast()
+    }
+}
+
+pub(super) fn deselect() -> windows::core::Result<()> {
+    let view = desktop_view()?;
+    unsafe {
+        if view.ItemCount(SVGIO_SELECTION)? > 0 {
+            view.SelectItem(-1, SVSI_DESELECTOTHERS.0 as u32)?;
+        }
+    }
+    Ok(())
+}
+
 /// Never fall back to the shared Desktop as the destination of a move.
 pub fn user_folder() -> Option<PathBuf> {
     std::env::var_os("RUSTYGROUPS_DESKTOP").map(PathBuf::from).or_else(|| known(&FOLDERID_Desktop))

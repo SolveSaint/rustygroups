@@ -11,6 +11,7 @@ rustyfiles (sau de Explorer) și sub toate celelalte ferestre, inclusiv după Wi
 ## Folosire
 
 - Clic dreapta pe un element pentru meniul Windows sau pe bara de titlu pentru comenzile grupului.
+- Selectarea unui element din grup anulează selecția de pe desktop. Un clic pe desktop, chiar și pe un loc liber, sau în alt grup anulează selecția din grupul anterior.
 - Trage de titlu pentru a muta zona sau de margini pentru a o redimensiona. Toate cele patru laturi se pot alinia fără spații.
   În **Settings → Aliniere la** poți activa separat **Bara de activități**, **Marginile ecranului** și **Alte grupuri**.
   Toate trei sunt active implicit. Trage mai departe pentru a desprinde zona. Poți bloca poziția și dimensiunea din **Settings**.

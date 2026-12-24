@@ -119,14 +119,88 @@ fn hidden_desktop_windows() {
             assert_eq!(hit_at(h, p, true), Hit::Item(0));
             assert_eq!(hit_at(h, POINT { x: 1, y: 1 }, true), Hit::Title);
             let at = LPARAM(((p.y << 16) | p.x) as isize);
-            SendMessageW(h, WM_LBUTTONDOWN, WPARAM(0), at);
-            SendMessageW(h, WM_LBUTTONUP, WPARAM(0), at);
-            assert_eq!(with(h, |a| a.selected), Some(Some(0)));
-            let desktop = GetShellWindow();
-            if !desktop.is_invalid() {
-                on_event(HWINEVENTHOOK::default(), EVENT_OBJECT_SELECTION, desktop, 0, 0, 0, 0);
-                assert_eq!(with(h, |a| a.selected), Some(None));
+            let click = || {
+                SendMessageW(h, WM_LBUTTONDOWN, WPARAM(0), at);
+                SendMessageW(h, WM_LBUTTONUP, WPARAM(0), at);
+                assert_eq!(with(h, |a| a.selected), Some(Some(0)));
+            };
+            // Opt in locally only. Normal tests never touch the user's desktop selection.
+            if std::env::var_os("RG_TEST_DESKTOP_SELECTION").is_some() {
+                use windows::core::Interface;
+                let view: IFolderView2 = desktop::desktop_view().unwrap().cast().unwrap();
+                let mut previous = Vec::new();
+                for _ in 0..view.ItemCount(SVGIO_SELECTION).unwrap() {
+                    previous.push(view.GetSelectedItem(previous.last().copied().unwrap_or(-1)).unwrap());
+                }
+                let select = |i| view.SelectItem(i, (SVSI_SELECT.0 | SVSI_NOTAKEFOCUS.0) as u32).unwrap();
+                let count = || view.ItemCount(SVGIO_SELECTION).unwrap();
+                let hook = SetWinEventHook(
+                    EVENT_OBJECT_SELECTION,
+                    EVENT_OBJECT_SELECTIONWITHIN,
+                    None,
+                    Some(on_event),
+                    0,
+                    0,
+                    WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS,
+                );
+                assert!(!hook.is_invalid());
+                select(0);
+                pump(120);
+                assert!(count() > 0);
+                click();
+                pump(200);
+                let cleared = count();
+                let kept = with(h, |a| a.selected);
+                select(0);
+                pump(200);
+                let released = with(h, |a| a.selected);
+                let _ = UnhookWinEvent(hook);
+                let _ = view.SelectItem(-1, SVSI_DESELECTOTHERS.0 as u32);
+                click();
+                for i in previous {
+                    select(i);
+                }
+                println!("Explorer selected after group click: {cleared}, group after shell notifications: {kept:?}, after desktop selection: {released:?}");
+                assert_eq!((cleared, kept, released), (0, Some(Some(0)), Some(None)));
+            } else {
+                click();
             }
+            // Exercise a blank icon view with no selected items, without clicking the user's desktop.
+            let host = CreateWindowExW(WS_EX_NOACTIVATE, w!("STATIC"), None, WS_POPUP, 0, 0, 160, 140, None, None, None, None).unwrap();
+            let list = CreateWindowExW(
+                WINDOW_EX_STYLE::default(),
+                w!("SysListView32"),
+                None,
+                WS_CHILD | WS_VISIBLE,
+                0,
+                0,
+                160,
+                140,
+                host,
+                None,
+                None,
+                None,
+            )
+            .unwrap();
+            SetPropW(host, w!("rustyfiles.DesktopCover"), HANDLE(1 as *mut _)).unwrap();
+            let hook = SetWinEventHook(
+                EVENT_SYSTEM_CAPTURESTART,
+                EVENT_SYSTEM_CAPTURESTART,
+                None,
+                Some(on_event),
+                std::process::id(),
+                0,
+                WINEVENT_OUTOFCONTEXT,
+            );
+            assert!(!hook.is_invalid());
+            let blank = LPARAM((20 << 16) | 20);
+            PostMessageW(list, WM_LBUTTONUP, WPARAM(0), blank).unwrap();
+            SendMessageW(list, WM_LBUTTONDOWN, WPARAM(1), blank);
+            pump(120);
+            let _ = UnhookWinEvent(hook);
+            let _ = RemovePropW(host, w!("rustyfiles.DesktopCover"));
+            DestroyWindow(host).unwrap();
+            assert_eq!(with(h, |a| a.selected), Some(None), "blank desktop click left a selection");
         }
         let bin_pixels =
             || with(h, |a| a.items.iter().find(|i| desktop::is_bin(&i.path)).and_then(|i| i.icon.as_ref()).map(|p| p.px.clone())).flatten();

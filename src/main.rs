@@ -77,6 +77,8 @@ const TIMER_LOOK: usize = 5;
 const TIMER_REST: usize = 6;
 /// Glass at rest looks at the screen again: another wallpaper, say, comes without an event we could count on.
 const TIMER_FRESH: usize = 7;
+/// Only the selected group checks for desktop clicks that produce no shell selection event.
+const TIMER_SELECTION: usize = 8;
 /// Long enough for the engine to start and for windows to finish opening and closing.
 const REST_AFTER: u32 = 2500;
 
@@ -685,6 +687,16 @@ fn clear_selection(except: Option<HWND>) {
     }
 }
 
+fn select_group_item(hwnd: HWND) {
+    // The shell pumps messages. Don't hold a borrow of ZONES across this call.
+    if !cfg!(test) || std::env::var_os("RG_TEST_DESKTOP_SELECTION").is_some() {
+        if let Err(e) = desktop::deselect() {
+            log(&format!("Clear desktop selection: {e}"));
+        }
+    }
+    unsafe { SetTimer(hwnd, TIMER_SELECTION, 25, None) };
+}
+
 fn context_menu(hwnd: HWND, at: POINT) {
     if with(hwnd, |a| a.menu).unwrap_or(true) {
         return;
@@ -693,6 +705,7 @@ fn context_menu(hwnd: HWND, at: POINT) {
     match hit_at(hwnd, at, true) {
         Hit::Title => group_menu(hwnd),
         Hit::Item(index) => {
+            select_group_item(hwnd);
             let Some(path) = with(hwnd, |a| {
                 let path = a.items.get(index)?.path.clone();
                 a.menu = true;
@@ -1144,6 +1157,17 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
             }
             return LRESULT(0);
         }
+        WM_TIMER if wp.0 == TIMER_SELECTION => {
+            let Some((selected, busy)) = with(hwnd, |a| (a.selected.is_some(), a.menu || a.press.is_some())) else { return LRESULT(0) };
+            if !selected {
+                let _ = KillTimer(hwnd, TIMER_SELECTION);
+            } else if !busy
+                && (GetAsyncKeyState(VK_LBUTTON.0 as i32) < 0 || GetAsyncKeyState(VK_RBUTTON.0 as i32) < 0)
+                && zorder::desktop_at(cursor())
+            {
+                clear_selection(None);
+            }
+        }
         WM_TIMER if wp.0 == TIMER_PEEK => {
             let _ = KillTimer(hwnd, TIMER_PEEK);
             if under_pointer(hwnd) {
@@ -1343,6 +1367,9 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
             let h = hit(hwnd, point(lp));
             // where the button went down, not where a quick pointer is by now
             let from = point(LPARAM(GetMessagePos() as isize));
+            if matches!(h, Hit::Item(_)) {
+                select_group_item(hwnd);
+            }
             with(hwnd, |a| {
                 let start = a.cfg.rect();
                 a.press = match h {
@@ -1499,8 +1526,15 @@ fn stir_all() {
 
 /// The front window changed, or a window was minimized or restored: rustyfiles may be about to raise or lower its desktop.
 unsafe extern "system" fn on_event(_: HWINEVENTHOOK, event: u32, hwnd: HWND, _: i32, _: i32, _: u32, _: u32) {
-    if (EVENT_OBJECT_SELECTION..=EVENT_OBJECT_SELECTIONWITHIN).contains(&event) {
-        if zorder::desktop_window(hwnd) {
+    if event == EVENT_SYSTEM_CAPTURESTART || (EVENT_OBJECT_SELECTION..=EVENT_OBJECT_SELECTIONWITHIN).contains(&event) {
+        // Explorer captures the mouse even for an empty marquee. Our own deselect
+        // can queue selection events, so check the current state before clearing.
+        let selected = ZONES.with(|zones| zones.try_borrow().is_ok_and(|zones| zones.iter().any(|a| a.selected.is_some())));
+        if selected
+            && zorder::desktop_window(hwnd)
+            && (event == EVENT_SYSTEM_CAPTURESTART
+                || desktop::desktop_view().and_then(|v| v.ItemCount(SVGIO_SELECTION)).is_ok_and(|n| n > 0))
+        {
             clear_selection(None);
         }
         return;
@@ -1673,6 +1707,7 @@ fn run() -> Result<(), String> {
         for (a, b) in [
             (EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND),
             (EVENT_OBJECT_SELECTION, EVENT_OBJECT_SELECTIONWITHIN),
+            (EVENT_SYSTEM_CAPTURESTART, EVENT_SYSTEM_CAPTURESTART),
             (EVENT_SYSTEM_MINIMIZESTART, EVENT_SYSTEM_MINIMIZEEND),
             (EVENT_SYSTEM_MOVESIZEEND, EVENT_SYSTEM_MOVESIZEEND),
         ] {
