@@ -18,6 +18,7 @@ mod options;
 mod paint;
 mod settings;
 mod shell_menu;
+mod addon_menu;
 mod shortcuts;
 mod themes;
 mod transfer;
@@ -65,6 +66,7 @@ const WM_NAMED: u32 = WM_APP + 5;
 /// The screen is about to show a new picture: the next step of the animation.
 const WM_FRAME: u32 = WM_APP + 6;
 const WM_NEW_GROUP: u32 = WM_APP + 7;
+const WM_MENU_DONE: u32 = WM_APP + 8;
 
 /// Looks at the order now and then, for a change that came with no event (rustyfiles started again).
 const TIMER_SLOW: usize = 1;
@@ -143,6 +145,7 @@ struct App {
     linger: u32,
     menu: bool,
     shell_handler: Option<Rc<shell_menu::Handler>>,
+    addon_menu: Option<addon_menu::Pending>,
     /// The name box, while it is open.
     edit: Option<HWND>,
     edit_path: Option<PathBuf>,
@@ -762,23 +765,18 @@ fn context_menu(hwnd: HWND, at: POINT) {
         Hit::Title => group_menu(hwnd),
         Hit::Item(index) => {
             select_group_item(hwnd);
-            let Some(path) = with(hwnd, |a| {
-                let path = a.items.get(index)?.path.clone();
+            let Some((path, dir)) = with(hwnd, |a| {
+                let item = a.items.get(index)?;
+                let (path, dir) = (item.path.clone(), item.is_dir);
                 a.menu = true;
                 a.selected = [index].into();
                 a.draw(hwnd);
-                Some(path)
+                Some((path, dir))
             })
             .flatten() else {
                 return;
             };
-            let result = shell_menu::show(hwnd, &path, cursor());
-            with(hwnd, |a| a.menu = false);
-            if let Err(e) = result {
-                if e.code() != windows::core::HRESULT::from_win32(ERROR_CANCELLED.0) {
-                    log(&format!("Windows item menu: {e}"));
-                }
-            }
+            addon_menu::start(hwnd, path, dir, cursor());
         }
         _ => {}
     }
@@ -1573,6 +1571,7 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
             }
         }
         WM_RBUTTONUP => context_menu(hwnd, point(lp)),
+        WM_MENU_DONE => addon_menu::finish(hwnd),
         WM_INITMENUPOPUP | WM_DRAWITEM | WM_MEASUREITEM | WM_MENUCHAR => {
             return shell_menu::Handler::forward(hwnd, msg, wp, lp).unwrap_or_else(|| DefWindowProcW(hwnd, msg, wp, lp));
         }
@@ -1733,6 +1732,7 @@ fn create(cfg: Zone) -> Result<HWND, String> {
             linger: 8,
             menu: false,
             shell_handler: None,
+            addon_menu: None,
             edit: None,
             edit_path: None,
         };
