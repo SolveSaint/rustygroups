@@ -16,6 +16,7 @@ In rustyfiles' look, here HyperGlass in its dark theme and Acrylic in its light 
 
 ## Use
 
+- After the installed add-on starts, right-click empty space on the Windows desktop and choose **New group**. On Windows 11 this may be under **Show more options**. The command opens RustyGroups if needed and creates a group on that monitor, ready to name. It also works from the title bar of an existing group.
 - Right-click an item for its Windows context menu. Right-click the title bar for group commands and **Settings**.
 - Selecting an item in a group clears the Windows desktop selection. Clicking a desktop icon, blank desktop space or another group clears the previous group selection. Icons use a desktop-sized highlight. List and Details highlight the row.
 - Drag the title to move a group or drag its edges to resize it. All four sides snap flush. Drag farther to pull free.
@@ -63,7 +64,7 @@ With HyperGlass, the zones bend a live picture of the screen, as rustyfiles' own
 The glass rests while nothing happens to a zone. Before Windows 11 24H2, zones with glass may be missing from screenshots.
 
 When it closes, also with Windows, everything it hid is shown on the desktop again. After it was ended by force, start it again or run
-`rustygroups.exe --quit`. `rustygroups.exe --uninstall`, which rustyfiles runs on Remove, also takes away the start with Windows. The
+`rustygroups.exe --quit`. The desktop command runs `rustygroups.exe --new-group`. `rustygroups.exe --uninstall`, which rustyfiles runs on Remove, removes the desktop command and the startup entry. The
 settings stay, and so does the right given on shortcuts of all users.
 
 Grouped files stay out of sight with "show hidden files" on; only "show protected operating system files" shows them, dimmed. A shortcut

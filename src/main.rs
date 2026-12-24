@@ -1,12 +1,13 @@
 //! RustyGroups: named zones on the desktop that group its files or show a folder. An add-on for rustyfiles (a program of its own).
 //!
-//! `rustygroups.exe` starts it (a second start only shows where the zones are), `--quit` and `--uninstall` end it.
+//! A second start reveals the groups. `--new-group` creates one. `--quit` and `--uninstall` end the app.
 #![windows_subsystem = "windows"]
 
 mod anim;
 mod autostart;
 mod config;
 mod desktop;
+mod desktop_menu;
 mod geom;
 mod items;
 mod lang;
@@ -62,6 +63,7 @@ const WM_AGAIN: u32 = WM_APP + 4;
 const WM_NAMED: u32 = WM_APP + 5;
 /// The screen is about to show a new picture: the next step of the animation.
 const WM_FRAME: u32 = WM_APP + 6;
+const WM_NEW_GROUP: u32 = WM_APP + 7;
 
 /// Looks at the order now and then, for a change that came with no event (rustyfiles started again).
 const TIMER_SLOW: usize = 1;
@@ -451,8 +453,8 @@ fn conceal_and_tell(hwnd: HWND) {
                 format!(
                 "{names}\n\nIt is on the desktop all users share, and Windows does not let you hide it there without the consent of the \
                  administrator.\n\nAsk for it now? It is given once and only lets you change the attributes of this shortcut (such as \
-                 \"hidden\"). While it is in a zone, no user sees the shortcut on the desktop.\n\n\
-                 If you choose No, it shows in the zone and on the desktop."
+                 \"hidden\"). While it is in a group, no user sees the shortcut on the desktop.\n\n\
+                 If you choose No, it shows in the group and on the desktop."
             )
             };
             let ask = wide(ask);
@@ -471,7 +473,7 @@ fn conceal_and_tell(hwnd: HWND) {
                 fail(&format!(
                     "{names}\n\n{}",
                     t(
-                        "The consent was not given. It stays in the zone and on the desktop.",
+                        "The consent was not given. It stays in the group and on the desktop.",
                         "Acordul nu a fost dat. Rămâne și în zonă, și pe desktop."
                     )
                 ));
@@ -862,7 +864,11 @@ fn group_menu(hwnd: HWND) {
             });
             conceal_and_tell(hwnd);
         }
-        MENU_NEW => new_zone(hwnd),
+        MENU_NEW => {
+            if let Some(near) = with(hwnd, |a| a.cfg.rect()) {
+                new_group(area(near), scale(hwnd));
+            }
+        }
         MENU_DELETE => delete(hwnd),
         MENU_START => {
             if let Err(e) = autostart::set(!autostart::is_on()) {
@@ -872,6 +878,7 @@ fn group_menu(hwnd: HWND) {
         MENU_AUTO..=MENU_ROMANIAN => {
             lang::choose([None, Some("en"), Some("ro")][chosen - MENU_AUTO]);
             lang::apply();
+            desktop_menu::sync(false);
             for h in windows() {
                 with(h, |a| {
                     a.save();
@@ -893,15 +900,25 @@ fn titles() -> Vec<String> {
     ZONES.with(|z| z.borrow().iter().map(|a| a.cfg.title.clone()).collect())
 }
 
-/// A new, empty zone on the monitor of the zone it was asked from, with its name ready to be typed.
-fn new_zone(from: HWND) {
+/// The desktop command can come from a monitor that has no groups yet.
+fn desktop_group(at: POINT) {
+    let monitor = unsafe { MonitorFromPoint(at, MONITOR_DEFAULTTONEAREST) };
+    let (mut x, mut y) = (96, 96);
+    let _ = unsafe { GetDpiForMonitor(monitor, MDT_EFFECTIVE_DPI, &mut x, &mut y) };
+    new_group(area(Rect { x: at.x, y: at.y, w: 1, h: 1 }), x.max(96) as f32 / 96.0);
+}
+
+fn new_group(work: Rect, s: f32) {
     let taken: Vec<Rect> = ZONES.with(|z| z.borrow().iter().map(|a| a.cfg.rect()).collect());
-    let Some(near) = with(from, |a| a.cfg.rect()) else { return };
-    let s = scale(from);
+    if taken.len() >= layouts::MAX_GROUPS {
+        fail(t("The layout already has the maximum number of groups.", "Ai atins numărul maxim de grupuri."));
+        return;
+    }
     let px = |v: i32| (v as f32 * s) as i32;
-    let r = geom::free_place(area(near), &taken, px(380), px(220), px(16));
+    let r = geom::free_place(work, &taken, px(380), px(220), px(16));
     match create(config::fresh(config::new_title(&titles()), r)) {
-        Ok(h) => rename(h),
+        Ok(h) if !cfg!(test) => rename(h),
+        Ok(_) => {}
         Err(e) => log(&e),
     }
 }
@@ -1369,6 +1386,7 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
                 }
             }
         }
+        WM_NEW_GROUP => desktop_group(POINT { x: wp.0 as i32, y: lp.0 as i32 }),
         WM_AGAIN => {
             for h in windows() {
                 with(h, |a| {
@@ -1689,6 +1707,7 @@ fn main() {
 
 fn run() -> Result<(), String> {
     let err = |e: windows::core::Error| e.to_string();
+    let add = std::env::args().any(|a| a == "--new-group");
     let leave = std::env::args().any(|a| a == "--quit" || a == "--uninstall");
     if let Some(l) = look::changed() {
         look::set(l);
@@ -1696,14 +1715,32 @@ fn run() -> Result<(), String> {
     lang::apply();
     let (class_name, mutex_name) = names();
     if std::env::args().any(|a| a == "--uninstall") {
+        desktop_menu::sync(true);
         let _ = autostart::set(false);
     }
     unsafe {
+        let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
         let _mutex = CreateMutexW(None, false, mutex_name).map_err(err)?;
         let running = GetLastError() == ERROR_ALREADY_EXISTS;
         if running || leave {
             if running && std::env::args().any(|a| a == "--import-portals") {
                 return Err("Use Layouts > Import from Portals in the running copy.".into());
+            }
+            if add && !leave {
+                let at = cursor();
+                // A second activation may arrive before the first window is registered.
+                for _ in 0..50 {
+                    if let Ok(h) = FindWindowW(class_name, None) {
+                        let mut pid = 0;
+                        GetWindowThreadProcessId(h, Some(&mut pid));
+                        if pid != 0 {
+                            let _ = AllowSetForegroundWindow(pid);
+                        }
+                        return PostMessageW(h, WM_NEW_GROUP, WPARAM(at.x as usize), LPARAM(at.y as isize)).map_err(err);
+                    }
+                    std::thread::sleep(std::time::Duration::from_millis(50));
+                }
+                return Err("The running copy of RustyGroups is not ready.".into());
             }
             if let Ok(h) = FindWindowW(class_name, None) {
                 let _ = PostMessageW(h, if leave { WM_CLOSE } else { WM_AGAIN }, WPARAM(0), LPARAM(0));
@@ -1735,11 +1772,11 @@ fn run() -> Result<(), String> {
             config::save(&dir, &zones.iter().collect::<Vec<_>>()).map_err(|e| e.to_string())?;
             return Ok(());
         }
-        let zones = config::load(&dir)?;
+        let first_start = !dir.join("config.json").exists();
+        let zones = if add && first_start { Vec::new() } else { config::load(&dir)? };
         lang::apply();
         // all of them, before the first window saves: a start that is broken off loses none
         STORE.with(|s| *s.borrow_mut() = Store { dir: dir.clone(), zones: zones.iter().map(|z| (0, z.clone())).collect() });
-        let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
         autostart::follow();
         OleInitialize(None).map_err(err)?;
         paint::start();
@@ -1754,9 +1791,17 @@ fn run() -> Result<(), String> {
         };
         RegisterClassW(&class);
         material::register();
+        let request = add.then(cursor);
         for z in zones {
             create(z)?;
         }
+        if let Some(at) = request {
+            desktop_group(at);
+            if windows().is_empty() {
+                return Err("Could not create a group.".into());
+            }
+        }
+        desktop_menu::sync(false);
         for (a, b) in [
             (EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND),
             (EVENT_OBJECT_SELECTION, EVENT_OBJECT_SELECTIONWITHIN),

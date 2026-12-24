@@ -10,6 +10,7 @@ rustyfiles (sau de Explorer) și sub toate celelalte ferestre, inclusiv după Wi
 
 ## Folosire
 
+- După pornirea extensiei instalate, fă clic dreapta pe un loc liber de pe desktopul Windows și alege **Grup nou**. În Windows 11, comanda poate fi în **Afișați mai multe opțiuni**. Grupul se creează pe acel monitor și îi poți da imediat un nume. Dezinstalarea elimină comanda.
 - Clic dreapta pe un element pentru meniul Windows sau pe bara de titlu pentru comenzile grupului.
 - Selectarea unui element din grup anulează selecția de pe desktop. Un clic pe desktop, chiar și pe un loc liber, sau în alt grup anulează selecția din grupul anterior.
 - Trage de titlu pentru a muta zona sau de margini pentru a o redimensiona. Toate cele patru laturi se pot alinia fără spații.

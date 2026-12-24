@@ -31,9 +31,11 @@ fn color(n: Node, key: &str) -> Option<u32> {
     u32::from_str_radix(s, 16).ok()
 }
 
+pub const MAX_GROUPS: usize = 256;
+
 pub fn validate(zones: &[Zone]) -> Result<(), String> {
-    if zones.len() > 256 {
-        return Err("Too many zones".into());
+    if zones.len() > MAX_GROUPS {
+        return Err("Too many groups".into());
     }
     for z in zones {
         if !(48..=16384).contains(&z.w)
@@ -43,7 +45,7 @@ pub fn validate(zones: &[Zone]) -> Result<(), String> {
             || z.y.unsigned_abs() > 1_000_000
             || z.title.contains('\0')
         {
-            return Err(format!("Invalid zone dimensions or title: {}", z.title));
+            return Err(format!("Invalid group dimensions or title: {}", z.title));
         }
     }
     Ok(())

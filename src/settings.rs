@@ -297,7 +297,7 @@ fn layout_menu(hwnd: HWND, id: usize) -> Result<(), String> {
         layouts::restore(&file)?
     };
     let question = format!(
-        "Replace the current layout with {} zones?\n\nA backup will be saved first. Portals and your files will be left alone.",
+        "Replace the current layout with {} groups?\n\nA backup will be saved first. Portals and your files will be left alone.",
         zones.len()
     );
     if message(hwnd, &question, MB_YESNO | MB_DEFBUTTON2 | MB_ICONQUESTION) != IDYES {

@@ -572,6 +572,19 @@ fn hidden_desktop_windows() {
             settings::handle(h, 64);
         }
         println!("Verified automatic edges and manual overrides in a locked group");
+        let before = config::load(&dir).unwrap();
+        let at = POINT { x: r.x + 10, y: r.y + 10 };
+        PostMessageW(h, WM_NEW_GROUP, WPARAM(at.x as usize), LPARAM(at.y as isize)).unwrap();
+        pump(250);
+        let after = config::load(&dir).unwrap();
+        assert_eq!(windows().len(), total + 1);
+        assert_eq!(after.len(), before.len() + 1);
+        assert_eq!(&after[..before.len()], &before);
+        let added = after.last().unwrap();
+        assert!(added.members.is_empty() && added.folder.is_none());
+        assert_eq!(added.title, config::new_title(&before.iter().map(|z| z.title.clone()).collect::<Vec<_>>()));
+        assert_eq!(area(added.rect()), work);
+        println!("Verified one empty group on the requested monitor and preserved existing groups");
         quit(h);
         assert!(windows().is_empty());
         OleUninitialize();
