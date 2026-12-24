@@ -94,12 +94,11 @@ const MENU_ENGLISH: usize = 13;
 const MENU_ROMANIAN: usize = 14;
 /// Plus the place in the list of what can be added.
 const MENU_ADD: usize = 2000;
-/// Plus the percentage.
-const MENU_OPACITY: usize = 100;
 
 enum Press {
     Move { from: POINT, start: Rect },
     Scroll { grab: i32 },
+    Divider { x: i32, col: i32, field: usize, widths: [i32; 3] },
     Size { from: POINT, start: Rect, edges: Edges },
     Item { from: POINT, index: usize },
 }
@@ -113,6 +112,7 @@ struct App {
     shared: Shared,
     stop: Arc<AtomicBool>,
     items: Vec<Item>,
+    measured: Option<(String, i32, i32)>,
     cells: Vec<usize>,
     note: Option<String>,
     hover: Option<usize>,
@@ -214,6 +214,12 @@ impl App {
             count: self.items.len(),
             scroll: self.scroll,
             columns: o.columns.unwrap_or([200, 75, 150]),
+            name_width: self.measured.as_ref().map_or(0, |(_, _, width)| *width),
+            manual: match o.view {
+                options::View::List => o.list_width.map(|w| [w, 0, 0]),
+                options::View::Details => o.manual_details,
+                options::View::Icons => None,
+            },
             column_height: o.column_height.unwrap_or(20),
             bottom: o.bottom,
             locked: o.locked,
@@ -281,12 +287,19 @@ impl App {
         // whatever changed, the picture moves to the new state from where it is now
         let on = |b: bool| if b { 1.0 } else { 0.0 };
         self.motion.aim(on(!self.collapsed()), on(!self.ghost()), hwnd, WM_FRAME);
+        let look = self.cfg.options.styled(&look::now());
+        if self.cfg.options.view != options::View::Icons {
+            let size = self.layout(scale(hwnd)).with_text(0, 12);
+            if !self.measured.as_ref().is_some_and(|(face, n, _)| face == &look.font && *n == size) {
+                let width = paint::widest_name(&self.items, &look.font, size);
+                self.measured = Some((look.font.clone(), size, width));
+            }
+        }
         self.cells = self.cfg.options.cells(&self.items, self.layout(scale(hwnd)).cols() as usize);
         let layout = self.layout(scale(hwnd));
         self.scroll = layout.scroll;
         let empty =
             self.items.is_empty().then_some(t("Drop files, folders or shortcuts here", "Trage aici fișiere, foldere sau scurtături"));
-        let look = self.cfg.options.styled(&look::now());
         let (opacity, place) = (self.cfg.opacity.min(100) as f32 / 100.0, self.cfg.rect().visible(layout.h, layout.bottom));
         let radius = paint::corner_radius(&layout, &self.cfg.options, true);
         let material = !cfg!(test) && self.under.ready(hwnd, &look, radius);
@@ -657,9 +670,9 @@ fn menu(hwnd: HWND, at: POINT) {
         Hit::Item(i) if grouping => with(hwnd, |a| a.items.get(i).map(|i| i.path.clone())).flatten(),
         _ => None,
     };
-    let Some((rolled, autohide, opacity)) = with(hwnd, |a| {
+    let Some((rolled, autohide)) = with(hwnd, |a| {
         a.menu = true;
-        (a.cfg.rolled, a.cfg.autohide, a.cfg.opacity as usize)
+        (a.cfg.rolled, a.cfg.autohide)
     }) else {
         return;
     };
@@ -671,7 +684,7 @@ fn menu(hwnd: HWND, at: POINT) {
     let add: Vec<PathBuf> = system.into_iter().chain(shared).filter(is_new).collect();
     let mark = |on: bool| if on { MF_STRING | MF_CHECKED } else { MF_STRING };
     let chosen = unsafe {
-        let (Ok(m), Ok(o)) = (CreatePopupMenu(), CreatePopupMenu()) else { return };
+        let Ok(m) = CreatePopupMenu() else { return };
         if item.is_some() {
             entry(m, MF_STRING, MENU_REMOVE, t("Remove from zone", "Scoate din zonă"));
             let _ = AppendMenuW(m, MF_SEPARATOR, 0, None);
@@ -694,11 +707,6 @@ fn menu(hwnd: HWND, at: POINT) {
             settings::append(m, &zone);
         }
         entry(m, MF_STRING, MENU_NAME, t("&Rename…", "&Redenumește…"));
-        for p in [0, 20, 40, 60, 80, 100] {
-            let t = wide(format!("&{p}%"));
-            let _ = AppendMenuW(o, mark(p == opacity), MENU_OPACITY + p, PCWSTR(t.as_ptr()));
-        }
-        entry(m, MF_POPUP, o.0 as usize, t("&Opacity", "&Opacitate"));
         entry(m, mark(rolled), MENU_ROLL, t("Collapse to title bar", "Strânge la titlu"));
         let _ = AppendMenuW(m, MF_SEPARATOR, 0, None);
         entry(m, MF_STRING, MENU_OPEN, t("Open the folder", "Deschide folderul"));
@@ -743,13 +751,6 @@ fn menu(hwnd: HWND, at: POINT) {
             with(hwnd, |a| {
                 a.cfg.autohide = !a.cfg.autohide;
                 a.close(hwnd);
-            });
-        }
-        MENU_OPACITY..=200 => {
-            with(hwnd, |a| {
-                a.cfg.opacity = (chosen - MENU_OPACITY) as u8;
-                a.save();
-                a.draw(hwnd);
             });
         }
         MENU_OPEN => open(&folder, true),
@@ -933,7 +934,18 @@ fn mouse_move(hwnd: HWND, p: POINT) {
     let far = |from: POINT| (now.x - from.x).abs() > 4 || (now.y - from.y).abs() > 4;
     let s = scale(hwnd);
     if with(hwnd, |a| {
-        if let Some(Press::Scroll { grab }) = a.press {
+        if let Some(Press::Divider { x, col, field, widths }) = a.press {
+            if p.x != x || a.layout(s).manual.is_some() {
+                let result = a.layout(s).drag_widths(widths, col, field, p.x - x);
+                match a.cfg.options.view {
+                    options::View::List => a.cfg.options.list_width = Some(result[0]),
+                    options::View::Details => a.cfg.options.manual_details = Some(result),
+                    _ => return true,
+                }
+                a.draw(hwnd);
+            }
+            true
+        } else if let Some(Press::Scroll { grab }) = a.press {
             a.scroll = a.layout(s).scroll_to(p.y, grab);
             a.draw(hwnd);
             true
@@ -1174,6 +1186,7 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
                 }
                 // the same items read again: an item that is just being taken hold of stays held
                 let same = list.as_ref().is_ok_and(|v| v.iter().map(|i| &i.path).eq(a.items.iter().map(|i| &i.path)));
+                a.measured = None;
                 (a.items, a.note) = match list {
                     Ok(v) => (v, None),
                     Err(e) => {
@@ -1259,6 +1272,7 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
                 Hit::Edge(e) if (e.left && e.top) || (e.right && e.bottom) => IDC_SIZENWSE,
                 Hit::Edge(e) if (e.right && e.top) || (e.left && e.bottom) => IDC_SIZENESW,
                 Hit::Edge(e) if e.left || e.right => IDC_SIZEWE,
+                Hit::Divider(..) => IDC_SIZEWE,
                 Hit::Edge(_) => IDC_SIZENS,
                 _ => IDC_ARROW,
             };
@@ -1277,6 +1291,9 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
                     Hit::Edge(edges) if !a.cfg.options.locked => Some(Press::Size { from, start, edges }),
                     Hit::Title if !a.cfg.options.locked => Some(Press::Move { from, start }),
                     Hit::Item(index) => Some(Press::Item { from, index }),
+                    Hit::Divider(col, field) => {
+                        Some(Press::Divider { x: point(lp).x, col, field, widths: a.layout(scale(hwnd)).column_widths() })
+                    }
                     Hit::Column(i) => {
                         if a.cfg.folder.is_some() {
                             let o = &mut a.cfg.options;
@@ -1312,13 +1329,17 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
         }
         WM_CAPTURECHANGED => {
             with(hwnd, |a| {
-                if matches!(a.press.take(), Some(Press::Move { .. } | Press::Size { .. })) {
+                if matches!(a.press.take(), Some(Press::Move { .. } | Press::Size { .. } | Press::Divider { .. })) {
                     a.save();
                 }
             });
         }
         WM_LBUTTONDBLCLK => {
             let target = match hit(hwnd, point(lp)) {
+                Hit::Divider(..) => {
+                    settings::handle(hwnd, 63);
+                    None
+                }
                 Hit::Title => {
                     roll(hwnd);
                     None
@@ -1451,6 +1472,7 @@ fn create(cfg: Zone) -> Result<HWND, String> {
             shared: Arc::new(Mutex::new(Ok(Vec::new()))),
             stop: Arc::new(AtomicBool::new(false)),
             items: Vec::new(),
+            measured: None,
             cells: Vec::new(),
             note: None,
             hover: None,

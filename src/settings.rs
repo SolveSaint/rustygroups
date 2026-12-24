@@ -35,38 +35,45 @@ pub fn append(m: HMENU, z: &Zone) {
     let o = &z.options;
     submenu(m, "Window settings", |s| {
         check(s, 20, "Lock position and size", o.locked);
-        submenu(s, "Title bar", |p| {
-            check(p, 21, "Top — collapse upward", !o.bottom);
-            check(p, 22, "Bottom — collapse downward", o.bottom);
-        });
-        check(s, 23, "Center title", o.centered);
-        check(s, 37, t("Rounded corners", "Colțuri rotunjite"), !o.square_corners);
         submenu(s, t("Snap to", "Aliniere la"), |p| {
             check(p, 60, t("Taskbar", "Bara de activități"), !o.no_snap_taskbar);
             check(p, 61, t("Screen edges", "Marginile ecranului"), !o.no_snap_screen);
             check(p, 62, t("Other groups", "Alte grupuri"), !o.no_snap_groups);
         });
-        submenu(s, "View", |p| {
+        submenu(s, "Title bar", |p| {
+            check(p, 21, "Top — collapse upward", !o.bottom);
+            check(p, 22, "Bottom — collapse downward", o.bottom);
+            check(p, 23, "Center title", o.centered);
+            numbers(p, "Title size", 1100, FONT_SIZES, o.title_size);
+        });
+        entry(s, MF_SEPARATOR, 0, "");
+        submenu(s, "View && columns", |p| {
             check(p, 24, "Icons", o.view == View::Icons);
             check(p, 25, "List", o.view == View::List);
             check(p, 26, "Details", o.view == View::Details);
-        });
-        if o.view == View::Icons {
-            check(s, 34, "Custom icon positions (keep gaps)", o.grid);
-            if o.grid {
-                entry(s, MF_STRING, 35, "Pack icons together");
+            entry(p, MF_SEPARATOR, 0, "");
+            if o.view != View::Icons {
+                let auto = if o.view == View::List { o.list_width.is_none() } else { o.manual_details.is_none() };
+                check(p, 63, "Auto-size columns", auto);
+                entry(p, MF_STRING | MF_GRAYED, 0, "Drag to resize, double-click to reset");
             }
-        }
-        if o.view == View::Details {
-            submenu(s, "Column header", |p| {
-                for (i, label) in ["Center", "Left", "Right"].iter().enumerate() {
-                    check(p, 50 + i, label, o.align.unwrap_or(0) == i as i32);
+            if o.view == View::Icons {
+                check(p, 34, "Custom icon positions (keep gaps)", o.grid);
+                if o.grid {
+                    entry(p, MF_STRING, 35, "Pack icons together");
                 }
-                for (i, n) in [20, 24, 28, 32, 40].iter().enumerate() {
-                    check(p, 53 + i, &format!("{n} px high"), o.column_height.unwrap_or(20) == *n);
-                }
-            });
-        }
+            }
+            if o.view == View::Details {
+                submenu(p, "Column header", |p| {
+                    for (i, label) in ["Center", "Left", "Right"].iter().enumerate() {
+                        check(p, 50 + i, label, o.align.unwrap_or(0) == i as i32);
+                    }
+                    for (i, n) in [20, 24, 28, 32, 40].iter().enumerate() {
+                        check(p, 53 + i, &format!("{n} px high"), o.column_height.unwrap_or(20) == *n);
+                    }
+                });
+            }
+        });
         if z.folder.is_some() {
             check(s, 36, "Show Recycle Bin", o.recycle_bin);
             submenu(s, "Sort by", |p| {
@@ -88,23 +95,26 @@ pub fn append(m: HMENU, z: &Zone) {
                 }
             });
         }
-        numbers(s, "Icon size", 1000, ICONS, o.icon);
-        numbers(s, "Item spacing", 1020, GAPS, o.gap);
+        entry(s, MF_SEPARATOR, 0, "");
+        submenu(s, "Icons && text", |s| {
+            numbers(s, "Icon size", 1000, ICONS, o.icon);
+            numbers(s, "Item spacing", 1020, GAPS, o.gap);
+            submenu(s, "Font", |p| {
+                check(p, 1060, "Follow RustyFiles", o.font.is_none());
+                for (i, f) in FONTS.iter().enumerate() {
+                    check(p, 1061 + i, f, o.font.as_deref() == Some(*f));
+                }
+            });
+            numbers(s, "Label size", 1080, FONT_SIZES, o.font_size);
+        });
+        check(s, 37, t("Rounded corners", "Colțuri rotunjite"), !o.square_corners);
         submenu(s, "Colors", |p| {
             check(p, 1040, "Follow RustyFiles", o.background.is_none());
             for (i, (name, bg, _, _)) in PALETTES.iter().enumerate() {
                 check(p, 1041 + i, name, o.background == Some(*bg))
             }
         });
-        submenu(s, "Font", |p| {
-            check(p, 1060, "Follow RustyFiles", o.font.is_none());
-            for (i, f) in FONTS.iter().enumerate() {
-                check(p, 1061 + i, f, o.font.as_deref() == Some(*f));
-            }
-        });
-        numbers(s, "Label size", 1080, FONT_SIZES, o.font_size);
-        numbers(s, "Title size", 1100, FONT_SIZES, o.title_size);
-        submenu(s, "Opacity", |p| {
+        submenu(s, t("Opacity", "Opacitate"), |p| {
             for n in (0..=100).step_by(10) {
                 check(p, 1200 + n, &format!("{n}%"), z.opacity as usize == n)
             }
@@ -140,6 +150,11 @@ fn change(z: &mut Zone, id: usize) {
         60 => o.no_snap_taskbar = !o.no_snap_taskbar,
         61 => o.no_snap_screen = !o.no_snap_screen,
         62 => o.no_snap_groups = !o.no_snap_groups,
+        63 => match o.view {
+            View::List => o.list_width = None,
+            View::Details => o.manual_details = None,
+            View::Icons => {}
+        },
         32 => o.descending = !o.descending,
         33 => {
             o.sort = Sort::Size;
@@ -180,7 +195,7 @@ pub fn handle(hwnd: HWND, id: usize) -> bool {
         }
         return true;
     }
-    if !(20..=37).contains(&id) && !(50..=57).contains(&id) && !(60..=62).contains(&id) && !(1000..=1300).contains(&id) {
+    if !(20..=37).contains(&id) && !(50..=57).contains(&id) && !(60..=63).contains(&id) && !(1000..=1300).contains(&id) {
         return false;
     }
     with(hwnd, |a| {

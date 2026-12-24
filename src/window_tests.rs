@@ -70,6 +70,10 @@ fn hidden_desktop_windows() {
                     let dest = PathBuf::from(dest);
                     CAPTURE.with(|p| p.replace(Some(dest.join(format!("zone-{i}-saved.png")))));
                     a.draw(h);
+                    let saved_layout = a.layout(scale(h));
+                    if saved_layout.view != options::View::Icons {
+                        println!("zone {i}: {} px widest name, {} column(s)", saved_layout.name_width, saved_layout.cols());
+                    }
                     if a.cfg.options.recycle_bin {
                         let index = a.items.iter().position(|item| desktop::is_bin(&item.path)).unwrap();
                         assert!(a.items[index].icon.is_some());
@@ -87,6 +91,11 @@ fn hidden_desktop_windows() {
                         CAPTURE.with(|p| p.replace(Some(dest.join(format!("zone-{i}-{mode:?}.png")))));
                         a.draw(h);
                     }
+                    a.cfg.options.view = options::View::Details;
+                    a.cfg.w = 1080;
+                    a.cfg.h = 558;
+                    CAPTURE.with(|p| p.replace(Some(dest.join(format!("zone-{i}-wide.png")))));
+                    a.draw(h);
                     a.cfg = saved;
                 }
             });
@@ -181,6 +190,43 @@ fn hidden_desktop_windows() {
             assert!(settings::handle(h, id));
             assert_eq!(config::load(&dir).unwrap(), original);
         }
+        // A locked group still permits editing its columns. Use client
+        // coordinates so the real desktop pointer never needs to move.
+        for view in [25, 26] {
+            settings::handle(h, view);
+            with(h, |a| {
+                a.cfg.options.locked = true;
+                a.cfg.rolled = false;
+                a.cfg.w = 700;
+                a.draw(h);
+            });
+            settings::handle(h, 63);
+            let l = with(h, |a| a.layout(scale(h))).unwrap();
+            let pt = |x: i32, y: i32| LPARAM(((y << 16) | x) as isize);
+            let (x, y) = if view == 25 {
+                (l.divider_x(0), l.top() + 15)
+            } else {
+                let name = l.details(0)[0];
+                (name.x + name.w, name.y + name.h / 2)
+            };
+            SendMessageW(h, WM_LBUTTONDOWN, WPARAM(0), pt(x, y));
+            SendMessageW(h, WM_MOUSEMOVE, WPARAM(1), pt(x - 20, y));
+            SendMessageW(h, WM_LBUTTONUP, WPARAM(0), pt(x - 20, y));
+            let manual = config::load(&dir).unwrap();
+            let o = &manual[0].options;
+            assert!(if view == 25 { o.list_width.is_some() } else { o.manual_details.is_some() });
+            assert_eq!(manual[0].w, 700);
+            let l = with(h, |a| a.layout(scale(h))).unwrap();
+            let end = if view == 25 { l.divider_x(0) } else { l.details(0)[0].x + l.details(0)[0].w };
+            assert!((end - (x - 20)).abs() <= 2);
+            SendMessageW(h, WM_LBUTTONDBLCLK, WPARAM(0), pt(end, y));
+            assert!(with(h, |a| a.layout(scale(h)).manual.is_none()).unwrap());
+        }
+        with(h, |a| {
+            a.cfg = zone.clone();
+            a.save();
+            a.draw(h);
+        });
         // Test the actual menu commands on a private copy. Check both ends
         // of each size menu and every other zone's persisted settings.
         for (icon_id, text_id, icon, text) in [(1001, 1081, 16, 9), (1010, 1090, 96, 24)] {

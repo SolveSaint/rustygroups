@@ -50,6 +50,8 @@ pub struct Options {
     pub header_text: Option<u32>,
     pub centered: bool,
     pub columns: Option<[i32; 3]>,
+    pub list_width: Option<i32>,
+    pub manual_details: Option<[i32; 3]>,
     pub column_height: Option<i32>,
     pub align: Option<i32>,
 }

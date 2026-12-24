@@ -56,6 +56,7 @@ pub enum Hit {
     Title,
     Item(usize),
     Column(usize),
+    Divider(i32, usize),
     Scroll,
     Empty,
 }
@@ -64,6 +65,9 @@ pub enum Hit {
 #[derive(Clone, Copy, Debug)]
 pub struct Layout {
     pub columns: [i32; 3],
+    /// Widest display name at the current font and DPI, in device pixels.
+    pub name_width: i32,
+    pub manual: Option<[i32; 3]>,
     pub column_height: i32,
     pub bottom: bool,
     pub locked: bool,
@@ -120,19 +124,40 @@ impl Layout {
     pub fn end(&self) -> i32 {
         self.body() + self.h - self.title_h()
     }
-    pub fn details(&self) -> [Rect; 3] {
-        let space = (self.w - self.px(16)).max(3);
-        let [name, size, date] = self.columns.map(|x| self.px(x.clamp(30, 2000)));
-        let mut sizes = [name, size, date];
-        let total = name + size + date;
-        if total > space {
-            let a = space * name / total;
-            let b = space * size / total;
-            sizes = [a, b, space - a - b];
-        } else {
-            sizes[0] += space - total;
+    pub fn label_left(&self) -> i32 {
+        self.icon() + self.px(if self.view == View::List { 7 } else { 11 })
+    }
+    pub fn label_right(&self) -> i32 {
+        self.px(if self.view == View::List { 4 } else { 9 })
+    }
+    fn preferred_widths(&self) -> [i32; 3] {
+        let name = self.label_left() + self.name_width + self.label_right();
+        let min_name = self.icon() + self.px(28);
+        if self.view == View::List {
+            return [self.manual.map_or(name, |m| self.px(m[0].clamp(32, 4096))).max(min_name), 0, 0];
         }
-        let mut x = 0;
+        if let Some(m) = self.manual {
+            let [a, b, c] = m.map(|n| self.px(n.clamp(30, 4096)));
+            return [a.max(min_name), b, c];
+        }
+        let [_, size, date] = self.columns.map(|x| self.with_text(0, x.clamp(30, 2000)));
+        [name.max(min_name), size, date]
+    }
+    pub fn details(&self, col: i32) -> [Rect; 3] {
+        let space = self.cell_w().max(3);
+        let [name, size, date] = self.preferred_widths();
+        // A long filename may prevent a second set of fields, but must
+        // not squeeze Size and Modified out of the only remaining set.
+        let name = if self.manual.is_none() { name.min(self.px(self.columns[0].clamp(80, 320))) } else { name };
+        let total = name + size + date;
+        let sizes = if total > space {
+            let a = ((space as i64 * name as i64 / total as i64) as i32).clamp(1, space - 2);
+            let b = ((space as i64 * size as i64 / total as i64) as i32).clamp(1, space - a - 1);
+            [a, b, space - a - b]
+        } else {
+            [space - size - date, size, date]
+        };
+        let mut x = self.pad() + col * self.cell_w();
         sizes.map(|w| {
             let r = Rect { x, y: self.body(), w, h: self.header_h() };
             x += w;
@@ -178,7 +203,11 @@ impl Layout {
         }
     }
     fn rows_height(&self) -> i32 {
-        ((self.count as i32 + self.cols() - 1) / self.cols()) * self.cell_h()
+        self.rows() * self.cell_h()
+    }
+    fn rows(&self) -> i32 {
+        let cols = self.cols();
+        (self.count as i32 + cols - 1) / cols
     }
     fn first_row(&self) -> i32 {
         self.top() + self.row_inset() - self.scroll
@@ -193,16 +222,33 @@ impl Layout {
         }
         self.with_text(self.icon + 15, 35)
     }
+    /// List and Details flow down each column. Check the full width first:
+    /// fitting an extra column may eliminate the need for a scrollbar.
+    fn flow(&self) -> (i32, i32) {
+        // Leave the outer resize grip accessible beside the last divider.
+        let mut width = (self.w - self.pad() - self.pad().max(self.px(7))).max(1);
+        let needed: i32 = self.preferred_widths().iter().sum();
+        let count = self.count as i32;
+        let fit = |w: i32| (w / needed.max(1)).clamp(1, count.max(1));
+        let mut cols = fit(width);
+        let rows = (count + cols - 1) / cols;
+        if rows * self.cell_h() > self.end() - self.top() {
+            width = (self.w - self.pad() - self.pad().max(self.px(20))).max(1);
+            cols = fit(width);
+        }
+        let cell = if self.manual.is_some() { needed.min(width) } else { width / cols };
+        (cols, cell)
+    }
     pub fn cols(&self) -> i32 {
         if self.view != View::Icons {
-            return 1;
+            return self.flow().0;
         }
         ((self.w - 2 * self.pad()) / self.cell_w()).max(1)
     }
     fn cell_w(&self) -> i32 {
         let available = (self.w - 2 * self.pad()).max(1);
         if self.view != View::Icons {
-            return available;
+            return self.flow().1;
         }
         if let Some(w) = self.custom_width {
             return (self.px(w.clamp(24, 300)).max(self.icon()) + 2 * self.gap_px()).min(available);
@@ -226,6 +272,10 @@ impl Layout {
     pub fn grid_at(&self, x: i32, y: i32) -> usize {
         let col = ((x - self.pad()) / self.cell_w()).clamp(0, self.cols() - 1);
         let row = (y - self.first_row()).max(0) / self.cell_h();
+        if self.view != View::Icons {
+            let rows = self.rows();
+            return if row >= rows { self.count } else { (col * rows + row) as usize };
+        }
         (row * self.cols() + col) as usize
     }
     pub fn slot(&self, x: i32, y: i32) -> (usize, Rect) {
@@ -233,10 +283,14 @@ impl Layout {
         let down = y - self.first_row();
         let top = |row: i32| self.first_row() + row * ch;
         let thick = self.px(3).max(2);
-        if cols == 1 {
-            // one under the other: above or below, not left or right
-            let row = (down + ch / 2).div_euclid(ch).clamp(0, n);
-            return (row as usize, Rect { x: self.pad(), y: top(row) - if row == 0 { 0 } else { thick / 2 }, w: cw, h: thick });
+        if cols == 1 || self.view != View::Icons {
+            let col = ((x - self.pad()) / cw).clamp(0, cols - 1);
+            let first = (col * self.rows()).min(n);
+            let row = (down + ch / 2).div_euclid(ch).clamp(0, self.rows().min(n - first));
+            return (
+                (first + row) as usize,
+                Rect { x: self.pad() + col * cw, y: top(row) - if row == 0 { 0 } else { thick / 2 }, w: cw, h: thick },
+            );
         }
         let row = down.div_euclid(ch).clamp(0, (n - 1).max(0) / cols);
         let col = (x - self.pad() + cw / 2).div_euclid(cw).clamp(0, cols.min(n - row * cols));
@@ -244,15 +298,43 @@ impl Layout {
     }
     pub fn max_scroll(&self) -> i32 {
         let extra = self.rows_height() + self.row_inset() - (self.end() - self.top());
-        if self.view == View::Icons && extra <= 0 {
+        if extra <= 0 {
             0
         } else {
             (extra + self.pad()).max(0)
         }
     }
     pub fn cell(&self, i: usize) -> Rect {
-        let (col, row) = (i as i32 % self.cols(), i as i32 / self.cols());
+        let (col, row) = if self.view == View::Icons {
+            (i as i32 % self.cols(), i as i32 / self.cols())
+        } else {
+            let rows = self.rows().max(1);
+            (i as i32 / rows, i as i32 % rows)
+        };
         Rect { x: self.pad() + col * self.cell_w(), y: self.first_row() + row * self.cell_h(), w: self.cell_w(), h: self.cell_h() }
+    }
+    pub fn divider_x(&self, col: i32) -> i32 {
+        self.pad() + (col + 1) * self.cell_w()
+    }
+    pub fn column_widths(&self) -> [i32; 3] {
+        if self.view == View::List {
+            [self.cell_w(), 0, 0]
+        } else {
+            self.details(0).map(|r| r.w)
+        }
+    }
+    /// Resize from the button-down dimensions, independent of any reflow during the drag.
+    pub fn drag_widths(&self, mut widths: [i32; 3], col: i32, field: usize, dx: i32) -> [i32; 3] {
+        let min = [self.icon() + self.px(28), self.px(30), self.px(30)];
+        if self.view == View::Details && field < 2 {
+            let delta = dx.clamp((min[field] - widths[field]).min(0), (widths[field + 1] - min[field + 1]).max(0));
+            widths[field] += delta;
+            widths[field + 1] -= delta;
+        } else {
+            let limit = self.w - self.pad() - self.pad().max(self.px(7)) - widths[..field].iter().sum::<i32>();
+            widths[field] = (widths[field] + dx / (col + 1)).clamp(min[field], limit.max(min[field]));
+        }
+        widths.map(|n| (n as f32 / self.scale).round() as i32)
     }
     pub fn hit(&self, x: i32, y: i32) -> Hit {
         let e = self.px(6);
@@ -260,14 +342,29 @@ impl Layout {
         if !self.locked && edges.any() {
             return Hit::Edge(edges);
         }
+        let near = |end: i32| (x - end).abs() <= self.px(4);
         if y >= self.body() && y < self.top() {
-            return self.details().iter().position(|r| r.contains(x, y)).map(Hit::Column).unwrap_or(Hit::Empty);
+            for col in 0..self.cols() {
+                let fields = self.details(col);
+                if let Some(i) = fields.iter().position(|r| near(r.x + r.w)) {
+                    return Hit::Divider(col, i);
+                }
+                if let Some(i) = fields.iter().position(|r| r.contains(x, y)) {
+                    return Hit::Column(i);
+                }
+            }
+            return Hit::Empty;
         }
         if y < self.top() || y >= self.end() {
             return Hit::Title;
         }
         if x >= self.w - self.px(16) && self.thumb().is_some() {
             return Hit::Scroll;
+        }
+        if self.view == View::List {
+            if let Some(col) = (0..self.cols()).find(|&col| near(self.divider_x(col))) {
+                return Hit::Divider(col, 0);
+            }
         }
         let i = self.grid_at(x, y);
         if i < self.count && self.cell(i).contains(x, y) {
@@ -430,6 +527,8 @@ mod tests {
     fn layout(count: usize) -> Layout {
         Layout {
             columns: [200, 75, 150],
+            name_width: 150,
+            manual: None,
             column_height: 20,
             bottom: false,
             locked: false,
@@ -461,6 +560,54 @@ mod tests {
             assert_eq!(full.visible(h, false).y, 600);
         }
     }
+    #[test]
+    fn lists_flow_down_then_across_and_preserve_clicks_and_insertion_points() {
+        for (view, w) in [(View::List, 486), (View::Details, 960)] {
+            let l = Layout { view, bottom: true, locked: true, w, h: 558, icon: 48, gap: Some(3), name_width: 179, ..layout(17) };
+            assert_eq!(l.cols(), 2);
+            assert_eq!(l.max_scroll(), 0);
+            assert_eq!(l.cell(9).y, l.top());
+            assert_eq!(l.cell(8).x, l.cell(0).x);
+            assert!(l.cell(9).x > l.cell(0).x);
+            assert_eq!(Layout { w: w / 2, ..l }.cols(), 1);
+            assert_eq!(Layout { name_width: 200, ..l }.cols(), 1);
+            for i in 0..17 {
+                let c = l.cell(i);
+                assert_eq!(l.hit(c.x + 12, c.y + 12), Hit::Item(i));
+                assert_eq!(l.slot(c.x + 12, c.y + 12).0, i);
+                assert_eq!(l.slot(c.x + 12, c.y + c.h - 5).0, i + 1);
+            }
+            assert_eq!(l.hit(l.cell(17).x + 15, l.cell(17).y + 15), Hit::Empty);
+            if view == View::Details {
+                for (i, field) in l.details(1).iter().enumerate() {
+                    assert_eq!(l.hit(field.x + field.w / 2, 10), Hit::Column(i));
+                    assert_eq!(l.hit(field.x + field.w, 10), Hit::Divider(1, i));
+                }
+            } else {
+                assert_eq!(l.hit(l.divider_x(0), 100), Hit::Divider(0, 0));
+            }
+        }
+    }
+
+    #[test]
+    fn manual_widths_scale_and_stay_independent_of_longer_names() {
+        let l = Layout { view: View::List, w: 550, h: 600, manual: Some([120, 0, 0]), name_width: 900, ..layout(18) };
+        assert_eq!(l.cols(), 4);
+        assert_eq!(l.drag_widths(l.column_widths(), 1, 0, 40), [140, 0, 0]);
+        assert_eq!(Layout { scale: 1.5, ..l }.cell_w(), 180);
+        let d = Layout { view: View::Details, manual: Some([200, 75, 150]), ..l };
+        let w = d.column_widths();
+        assert_eq!(w, [200, 75, 150]);
+        assert_eq!(d.drag_widths(w, 0, 0, 10), [210, 65, 150]);
+        assert_eq!(d.drag_widths(w, 0, 1, -100), [200, 30, 195]);
+        assert_eq!(d.drag_widths(w, 0, 2, -30), [200, 75, 120]);
+        let long = Layout { w: 470, name_width: 1458, manual: None, ..d };
+        assert_eq!(long.cols(), 1);
+        assert_eq!(&long.column_widths()[1..], &[75, 150]);
+        let tiny = Layout { w: 100, ..d };
+        assert!(tiny.details(0)[2].x + tiny.details(0)[2].w <= 100);
+    }
+
     #[test]
     fn details_header_and_thumb_stay_out_of_rows() {
         let l = Layout { view: View::Details, bottom: true, locked: true, w: 465, h: 558, icon: 48, gap: Some(3), ..layout(20) };

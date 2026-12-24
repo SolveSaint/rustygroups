@@ -103,6 +103,51 @@ pub fn start() {
     }
 }
 
+/// Measure exactly the display names painted by GDI+, once per item list,
+/// font or DPI change. Resizing or moving a window only reuses this width.
+pub fn widest_name(items: &[Item], face: &str, size: i32) -> i32 {
+    use std::ptr::null_mut;
+    if items.is_empty() {
+        return 0;
+    }
+    unsafe {
+        let (mut image, mut g, mut family, mut font, mut fmt) = (null_mut(), null_mut(), null_mut(), null_mut(), null_mut());
+        GdipCreateBitmapFromScan0(1, 1, 0, 0x000E_200B, None, &mut image);
+        GdipGetImageGraphicsContext(image as *mut GpImage, &mut g);
+        GdipSetTextRenderingHint(g, TextRenderingHintAntiAliasGridFit);
+        if GdipCreateFontFamilyFromName(PCWSTR(wide(face).as_ptr()), null_mut(), &mut family) != Status(0) {
+            GdipCreateFontFamilyFromName(w!("Segoe UI"), null_mut(), &mut family);
+        }
+        GdipCreateFont(family, size as f32, 0, UnitPixel, &mut font);
+        GdipCreateStringFormat(StringFormatFlagsNoWrap.0, 0, &mut fmt);
+        let mut widest = 0;
+        let mut name = Vec::new();
+        for item in items {
+            name.clear();
+            name.extend(item.name.encode_utf16());
+            let mut bounds = RectF::default();
+            let status = GdipMeasureString(
+                g,
+                PCWSTR(name.as_ptr()),
+                name.len() as i32,
+                font,
+                &RectF::default(),
+                fmt,
+                &mut bounds,
+                null_mut(),
+                null_mut(),
+            );
+            widest = widest.max(if status == Status(0) { bounds.Width.ceil() as i32 } else { name.len() as i32 * size });
+        }
+        GdipDeleteStringFormat(fmt);
+        GdipDeleteFont(font);
+        GdipDeleteFontFamily(family);
+        GdipDeleteGraphics(g);
+        GdipDisposeImage(image as *mut GpImage);
+        widest
+    }
+}
+
 /// Text with a soft copy of the opposite brightness under it, readable on any wallpaper.
 unsafe fn text(g: *mut GpGraphics, look: &Look, s: &str, r: Rect, size: f32, bold: bool, centre: bool, lines: bool, k: f32) {
     text_aligned(g, look, s, r, size, bold, if centre { StringAlignmentCenter } else { StringAlignmentNear }, lines, k);
@@ -126,7 +171,10 @@ unsafe fn text_aligned(
         GdipCreateFontFamilyFromName(w!("Segoe UI"), std::ptr::null_mut(), &mut family);
     }
     GdipCreateFont(family, size, if bold { 1 } else { 0 }, UnitPixel, &mut font);
-    GdipCreateStringFormat(if lines { 0 } else { StringFormatFlagsNoWrap.0 }, 0, &mut fmt);
+    // Grid labels already have margins. Avoid adding GDI+ overhang padding
+    // a second time, which can strand the last letter on its own line.
+    let flags = if lines { StringFormatFlagsNoFitBlackBox.0 | StringFormatFlagsLineLimit.0 } else { StringFormatFlagsNoWrap.0 };
+    GdipCreateStringFormat(flags, 0, &mut fmt);
     GdipSetStringFormatAlign(fmt, align);
     GdipSetStringFormatLineAlign(fmt, if lines { StringAlignmentNear } else { StringAlignmentCenter });
     GdipSetStringFormatTrimming(fmt, StringTrimmingEllipsisCharacter);
@@ -203,12 +251,18 @@ fn shapes(c: &mut Canvas, s: &Scene) {
         }
     }
     if l.header_h() > 0 {
-        for col in l.details() {
+        for col in (0..l.cols()).flat_map(|i| l.details(i)) {
             c.round(col, 0., s.options.header.unwrap_or(s.look.window.rgb), content, l.body());
             c.round(Rect { x: col.x + col.w - 1, w: 1, ..col }, 0., s.look.text.rgb, content * 0.25, l.body());
         }
     }
     c.h = l.end();
+    if l.view == View::List {
+        for i in 0..l.cols() {
+            let r = Rect { x: l.divider_x(i) - 1, y: l.top() + l.px(3), w: l.px(1).max(1), h: l.end() - l.top() - l.px(6) };
+            c.round(r, 0., s.look.text.rgb, content * 0.18, l.top());
+        }
+    }
     for (i, item) in s.items.iter().enumerate() {
         let cell = l.cell(s.cells.get(i).copied().unwrap_or(i));
         if cell.y + cell.h <= l.top() || cell.y >= l.end() {
@@ -327,16 +381,22 @@ unsafe fn words(w: i32, h: i32, bits: *const u8, s: &Scene) {
         return;
     }
     if l.header_h() > 0 {
-        let cols = l.details();
         let align = match s.options.align {
             Some(1) => StringAlignmentNear,
             Some(2) => StringAlignmentFar,
             _ => StringAlignmentCenter,
         };
-        let labels = if l.w < l.px(370) { ["Name", "Size", "Modified"] } else { ["Name", "File Size", "Last Modified Date"] };
-        for (r, label) in cols.into_iter().zip(labels) {
-            let size = (r.h as f32 * 0.72).min(l.with_text(0, 14) as f32);
-            text_aligned(g, &header, label, Rect { x: r.x + 2, w: (r.w - 4).max(1), ..r }, size, true, align, false, content);
+        for i in 0..l.cols() {
+            let cols = l.details(i);
+            let labels = if cols[1].w < l.px(70) || cols[2].w < l.px(140) {
+                ["Name", "Size", "Modified"]
+            } else {
+                ["Name", "File Size", "Last Modified Date"]
+            };
+            for (r, label) in cols.into_iter().zip(labels) {
+                let size = (r.h as f32 * 0.72).min(l.with_text(0, 14) as f32);
+                text_aligned(g, &header, label, Rect { x: r.x + 2, w: (r.w - 4).max(1), ..r }, size, true, align, false, content);
+            }
         }
     }
     GdipSetClipRectI(g, 0, l.top(), if l.thumb().is_some() { w - l.px(15) } else { w }, l.end() - l.top(), CombineModeReplace);
@@ -347,13 +407,13 @@ unsafe fn words(w: i32, h: i32, bits: *const u8, s: &Scene) {
         }
         let size = l.with_text(0, 12) as f32;
         if l.view == View::Icons {
-            let r = Rect { x: c.x + l.px(2), y: c.y + l.icon() + l.gap_px() + l.px(2), w: c.w - l.px(4), h: l.with_text(0, 33) };
+            let r = Rect { x: c.x + l.px(1), y: c.y + l.icon() + l.gap_px() + l.px(2), w: c.w - l.px(2), h: l.with_text(0, 33) };
             text(g, s.look, &item.name, r, size, false, true, true, content);
         } else {
-            let x = c.x + l.icon() + l.px(11);
-            let mut right = c.x + c.w - l.px(5) - if l.thumb().is_some() { l.px(14) } else { 0 };
+            let x = c.x + l.label_left();
+            let mut right = c.x + c.w;
             if l.view == View::Details {
-                let cols = l.details();
+                let cols = l.details((c.x - l.cell(0).x) / c.w);
                 for (col, value) in [(cols[1], item.size_text()), (cols[2], item.date_text())] {
                     text(
                         g,
@@ -367,9 +427,19 @@ unsafe fn words(w: i32, h: i32, bits: *const u8, s: &Scene) {
                         content,
                     );
                 }
-                right = cols[0].w;
+                right = cols[0].x + cols[0].w;
             }
-            text(g, s.look, &item.name, Rect { x, y: c.y, w: (right - x - l.px(4)).max(1), h: c.h }, size, false, false, false, content);
+            text(
+                g,
+                s.look,
+                &item.name,
+                Rect { x, y: c.y, w: (right - x - l.label_right()).max(1), h: c.h },
+                size,
+                false,
+                false,
+                false,
+                content,
+            );
         }
     }
     if let Some(n) = s.note {
@@ -397,6 +467,8 @@ mod tests {
                 for material in [false, true] {
                     let layout = Layout {
                         columns: [200, 75, 150],
+                        name_width: 0,
+                        manual: None,
                         column_height: 20,
                         bottom,
                         locked: true,

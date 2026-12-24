@@ -13,10 +13,11 @@ rustyfiles (sau de Explorer) și sub toate celelalte ferestre, inclusiv după Wi
 - Trage de titlu pentru a muta zona sau de margini pentru a o redimensiona. Toate cele patru laturi se pot alinia fără spații.
   În **Window settings → Aliniere la** poți activa separat **Bara de activități**, **Marginile ecranului** și **Alte grupuri**.
   Toate trei sunt active implicit. Trage mai departe pentru a desprinde zona. Poți bloca poziția și dimensiunea din **Window settings**.
-- **Icon size**, **Label size** și **Title size** se aplică întregii zone.
+- În **Icons & text** poți alege dimensiunea pictogramelor, spațierea, fontul și dimensiunea etichetelor pentru toată zona. În **Title bar** poți schimba poziția, alinierea și dimensiunea titlului.
 - **Titlu:** alege marginea de sus sau de jos. La dublu clic, zona se strânge spre marginea aleasă.
 - **Colțuri:** dezactivează **Colțuri rotunjite** din Window settings pentru margini drepte, inclusiv când zona este strânsă.
-- **Vizualizare:** alege pictograme, listă sau detalii din **View**. Într-un folder, clic pe antetul unei coloane pentru sortare.
+- În **View & columns** alege pictograme, listă sau detalii. Lățimea se adaptează la cel mai lung nume. Când lărgești zona, lista continuă în coloane noi, de sus în jos. Într-un folder, clic pe antet pentru sortare.
+- Trage de separatorul dintre coloane în listă sau în antetul detaliilor, chiar și într-o zonă blocată. Dublu clic pe separator sau **Auto-size columns** restabilește lățimea automată. Fiecare zonă reține lățimile separat pentru listă și detalii.
 - **Ordine:** trage iconița în alt loc din zonă; o linie albastră arată unde ajunge. La fel când vine de pe desktop sau din altă zonă.
   Într-un folder poți alege sortarea automată din **Sort by**. Pentru poziții fixe și spații libere, activează **Custom icon positions (keep gaps)**.
 - **Coșul de reciclare într-un folder:** activează **Show Recycle Bin**. Pictograma se actualizează automat și rămâne și pe desktop. Dublu clic pentru deschidere.

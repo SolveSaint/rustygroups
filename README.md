@@ -21,8 +21,9 @@ In rustyfiles' look, here HyperGlass in its dark theme and Acrylic in its light 
   All three are on by default. **Lock position and size** keeps the group in place.
 - **Title bar:** choose Top or Bottom in Window settings. Double-click the title to collapse toward that edge.
 - **Corners:** turn off **Rounded corners** in Window settings for square edges, including when collapsed.
-- **View:** choose Icons, List or Details. In a folder, click a column heading to sort by name, size or date modified.
-- **Icon size**, **Label size** and **Title size** apply to the entire group. Each group can also have its own spacing, font, colors and opacity.
+- In **Window settings → View & columns**, choose **Icons**, **List** or **Details**. List and Details measure the longest name and fill down, then across as the group widens. Each Details column repeats the sortable folder headings.
+- Drag a vertical divider in List or a header divider in Details to set widths, even in a locked group. Repeated columns share the same widths. Double-click a divider or choose **Auto-size columns** to reset the current view. List and Details remember widths separately for each group.
+- **Icons & text** controls the group's icon size, spacing, font and label size. **Title bar** controls its position, alignment and title size. Colors and opacity are in **Window settings**.
 - **Add:** drag icons from the desktop into the zone. The files **stay in the Desktop folder**; the zone only hides them on the desktop
   (the attributes "hidden" and "system"), so they do not show twice.
 - **This PC, the Recycle Bin and the shortcuts of all users:** right click › Add from the desktop. (rustyfiles does not let them be
@@ -38,7 +39,7 @@ In rustyfiles' look, here HyperGlass in its dark theme and Acrylic in its light 
 - **Open:** double click. Folders open in rustyfiles.
 - **More zones:** right click › New zone. Icons can be dragged from one zone to another. Deleting a zone shows its files on the desktop
   again; the last zone cannot be deleted.
-- **Rename, Opacity:** right click. Opacity changes the background only.
+- Right-click to rename a group. **Window settings → Opacity** adjusts the background.
 - **Collapsed zones** open temporarily while the pointer is over them.
 - **Hide until the pointer is over it:** only a faint outline stays. If you forgot where a zone is, start the program again: it shows for
   a few seconds.
