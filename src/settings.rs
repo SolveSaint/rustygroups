@@ -2,6 +2,8 @@
 use super::*;
 use options::{Sort, View};
 const ICONS: &[i32] = &[16, 20, 24, 32, 40, 48, 56, 64, 80, 96];
+const PADDING: &[i32] = &[4, 6, 8, 10, 12, 16];
+const PADDING_MENU: usize = 1120;
 const GAPS: &[i32] = &[0, 2, 3, 4, 6, 8, 12, 16];
 const FONT_SIZES: &[i32] = &[9, 10, 11, 12, 13, 14, 16, 18, 20, 24];
 const FONTS: &[&str] = &["Segoe UI", "Segoe UI Variable Text", "Arial", "Calibri", "Consolas", "Tahoma", "Verdana"];
@@ -90,6 +92,7 @@ pub fn append(m: HMENU, z: &Zone, library: &themes::Library) {
         submenu(s, "Icons && text", |s| {
             numbers(s, "Icon size", 1000, ICONS, o.icon);
             numbers(s, "Spacing", 1020, GAPS, o.gap);
+            numbers(s, t("Padding (all groups)", "Margini (toate grupurile)"), PADDING_MENU, PADDING, config::vertical_padding());
             check(s, 38, t("Desktop labels", "Etichete desktop"), o.desktop_labels);
             submenu(s, "Font", |p| {
                 check(p, 1060, "Follow RustyFiles", o.font.is_none());
@@ -167,6 +170,17 @@ fn change(z: &mut Zone, id: usize) {
     }
 }
 pub fn handle(hwnd: HWND, id: usize) -> bool {
+    if (PADDING_MENU..=PADDING_MENU + PADDING.len()).contains(&id) {
+        config::set_vertical_padding(number(id, PADDING_MENU, PADDING));
+        STORE.with(|store| write(&store.borrow()));
+        for h in windows() {
+            with(h, |a| {
+                a.hover = None;
+                a.draw(h);
+            });
+        }
+        return true;
+    }
     if (40..=43).contains(&id) {
         if let Err(e) = layout_menu(hwnd, id) {
             fail(&e)

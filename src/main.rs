@@ -230,6 +230,7 @@ impl App {
             locked: o.locked,
             view: o.view,
             gap: o.gap,
+            vertical_padding: config::vertical_padding(),
             custom_width: o.cell_width,
             header: o.title_height,
         };

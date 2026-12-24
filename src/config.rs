@@ -114,8 +114,24 @@ pub fn fresh(title: String, r: Rect) -> Zone {
     z
 }
 
+// A profile preference shared by open groups and groups created later.
+// Leave it unset for existing layouts and new installations.
+thread_local! {
+    static VERTICAL_PADDING: std::cell::Cell<Option<i32>> = const { std::cell::Cell::new(None) };
+}
+
+pub fn vertical_padding() -> Option<i32> {
+    VERTICAL_PADDING.get()
+}
+
+pub fn set_vertical_padding(value: Option<i32>) {
+    VERTICAL_PADDING.set(value.map(|v| v.clamp(0, 40)));
+}
+
 #[derive(Deserialize)]
 struct File {
+    #[serde(default)]
+    vertical_padding: Option<i32>,
     zones: Vec<Zone>,
     /// Picked in the menu.
     #[serde(default)]
@@ -128,11 +144,15 @@ pub fn load(dir: &Path) -> Result<Vec<Zone>, String> {
         Ok(b) => {
             let f: File = serde_json::from_slice(&b).map_err(|e| format!("config.json: {e}"))?;
             crate::layouts::validate(&f.zones)?;
+            set_vertical_padding(f.vertical_padding);
             lang::choose(f.language.as_deref());
             lang::apply();
             Ok(if f.zones.is_empty() { vec![first()] } else { f.zones })
         }
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(vec![first()]),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            set_vertical_padding(None);
+            Ok(vec![first()])
+        }
         Err(e) => Err(format!("config.json: {e}")),
     }
 }
@@ -141,7 +161,11 @@ pub fn load(dir: &Path) -> Result<Vec<Zone>, String> {
 pub fn save(dir: &Path, zones: &[&Zone]) -> std::io::Result<()> {
     std::fs::create_dir_all(dir)?;
     let tmp = dir.join("config.json.tmp");
-    std::fs::write(&tmp, serde_json::to_vec_pretty(&serde_json::json!({ "language": lang::choice(), "zones": zones }))?)?;
+    let mut file = serde_json::json!({ "language": lang::choice(), "zones": zones });
+    if let Some(px) = vertical_padding() {
+        file["vertical_padding"] = px.into();
+    }
+    std::fs::write(&tmp, serde_json::to_vec_pretty(&file)?)?;
     std::fs::rename(tmp, dir.join("config.json"))
 }
 
@@ -162,6 +186,26 @@ pub fn incoming(paths: Vec<PathBuf>, folder: &Path) -> Vec<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn padding_belongs_to_the_profile_and_is_optional() {
+        let d = std::env::temp_dir().join(format!("rustygroups-padding-{}", std::process::id()));
+        let original = first();
+        set_vertical_padding(Some(8));
+        save(&d, &[&original]).unwrap();
+        set_vertical_padding(None);
+        assert_eq!(load(&d).unwrap(), [original.clone()]);
+        assert_eq!(vertical_padding(), Some(8));
+        set_vertical_padding(None);
+        save(&d, &[&original]).unwrap();
+        let path = d.join("config.json");
+        assert!(!std::fs::read_to_string(&path).unwrap().contains("vertical_padding"));
+        set_vertical_padding(Some(12));
+        load(&d).unwrap();
+        assert_eq!(vertical_padding(), None);
+        std::fs::remove_file(path).unwrap();
+        std::fs::remove_dir(d).unwrap();
+    }
 
     #[test]
     fn a_saved_zone_comes_back_and_a_broken_file_is_not_replaced() {

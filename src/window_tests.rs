@@ -55,6 +55,9 @@ fn hidden_desktop_windows() {
         while Instant::now() < until && all.iter().any(|h| with(*h, |a| a.items.is_empty()).unwrap()) {
             pump(50)
         }
+        if let Ok(value) = std::env::var("RG_TEST_PADDING") {
+            config::set_vertical_padding(Some(value.parse().unwrap()));
+        }
         let mut items = 0;
         for (i, h) in all.iter().copied().enumerate() {
             assert!(!IsWindowVisible(h).as_bool());
@@ -77,6 +80,18 @@ fn hidden_desktop_windows() {
                         a.selected = None;
                     }
                     let saved_layout = a.layout(scale(h));
+                    if saved_layout.vertical_padding.is_some() {
+                        let full = Layout { h: a.cfg.h, ..saved_layout };
+                        let original = Layout { vertical_padding: None, ..full };
+                        println!(
+                            "zone {i}: {} items, {} cols, scroll {} -> {} px, height {}",
+                            a.items.len(),
+                            full.cols(),
+                            original.max_scroll(),
+                            full.max_scroll(),
+                            full.h
+                        );
+                    }
                     if saved_layout.view != options::View::Icons {
                         println!("zone {i}: {} px widest name, {} column(s)", saved_layout.name_width, saved_layout.cols());
                     }
@@ -276,6 +291,15 @@ fn hidden_desktop_windows() {
         assert!(settings::handle(h, 37));
         assert_eq!(config::load(&dir).unwrap()[0], zone);
         let original = config::load(&dir).unwrap();
+        assert!(settings::handle(h, 1123));
+        assert_eq!(config::load(&dir).unwrap(), original);
+        assert_eq!(config::vertical_padding(), Some(8));
+        for &hwnd in &all {
+            assert_eq!(with(hwnd, |a| a.layout(scale(hwnd)).vertical_padding), Some(Some(8)));
+        }
+        assert!(settings::handle(h, 1120));
+        assert_eq!(config::load(&dir).unwrap(), original);
+        assert_eq!(config::vertical_padding(), None);
         // Details includes blank size fields for directories. Exercise the native
         // renderer on one even when the test folder only contains a single file.
         with(h, |a| {

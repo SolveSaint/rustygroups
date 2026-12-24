@@ -75,6 +75,7 @@ pub struct Layout {
     pub locked: bool,
     pub view: View,
     pub gap: Option<i32>,
+    pub vertical_padding: Option<i32>,
     pub custom_width: Option<i32>,
     pub header: Option<i32>,
     pub w: i32,
@@ -201,9 +202,32 @@ impl Layout {
     fn pad(&self) -> i32 {
         self.gap.map(|_| self.gap_px()).unwrap_or(self.px(8))
     }
+    /// Extra space outside the first and last rows. Credit the room already
+    /// inside each cell, including the descent below the last label baseline.
+    /// This must not depend on the column count (flow uses these insets).
+    fn vertical_insets(&self) -> (i32, i32) {
+        let Some(padding) = self.vertical_padding else { return (0, 0) };
+        if self.count == 0 {
+            return (0, 0);
+        }
+        let target = self.px(padding);
+        let gap = self.gap_px();
+        let (above, below) = if self.view == View::Icons {
+            let descent = self.desktop_line.map_or_else(|| self.with_text(0, 3), |line| line / 5);
+            let label = self.desktop_line.map_or_else(|| self.px(2) + self.with_text(0, 33), |line| self.px(1) + 2 * line);
+            (gap, (self.cell_h() - self.icon() - gap - label + descent).max(0))
+        } else {
+            let margin = (self.cell_h() - self.icon()) / 2;
+            (margin, margin)
+        };
+        ((target - above).max(0), (target - below).max(0))
+    }
     /// Separate the first icon row from the frame. Use existing slack before
     /// adding scroll range, so a single short row can still fit exactly.
     fn row_inset(&self) -> i32 {
+        if self.vertical_padding.is_some() {
+            return self.vertical_insets().0;
+        }
         if self.view != View::Icons || self.count == 0 {
             return 0;
         }
@@ -251,7 +275,8 @@ impl Layout {
         let fit = |w: i32| (w / needed.max(1)).clamp(1, count.max(1));
         let mut cols = fit(width);
         let rows = (count + cols - 1) / cols;
-        if rows * self.cell_h() > self.end() - self.top() {
+        let (top, bottom) = self.vertical_insets();
+        if rows * self.cell_h() + top + bottom > self.end() - self.top() {
             width = (self.w - self.pad() - self.pad().max(self.px(20))).max(1);
             cols = fit(width);
         }
@@ -316,6 +341,10 @@ impl Layout {
         ((row * cols + col) as usize, Rect { x: self.pad() + col * cw - thick / 2, y: top(row) + self.px(4), w: thick, h: ch - self.px(8) })
     }
     pub fn max_scroll(&self) -> i32 {
+        if self.vertical_padding.is_some() {
+            let (top, bottom) = self.vertical_insets();
+            return (self.rows_height() + top + bottom - (self.end() - self.top())).max(0);
+        }
         let extra = self.rows_height() + self.row_inset() - (self.end() - self.top());
         if extra <= 0 {
             0
@@ -571,6 +600,7 @@ mod tests {
             columns: [200, 75, 150],
             name_width: 150,
             desktop_line: None,
+            vertical_padding: None,
             manual: None,
             column_height: 20,
             bottom: false,
@@ -586,6 +616,63 @@ mod tests {
             text: 100,
             count,
             scroll: 0,
+        }
+    }
+
+    #[test]
+    fn shared_padding_matches_applications_and_preserves_columns() {
+        for bottom in [false, true] {
+            for scale in [1., 2.] {
+                let n = scale as i32;
+                let l = Layout {
+                    w: 672 * n,
+                    h: 223 * n,
+                    icon: 48,
+                    desktop_line: Some(20 * n),
+                    custom_width: Some(60),
+                    gap: Some(3),
+                    header: Some(30),
+                    vertical_padding: Some(8),
+                    locked: true,
+                    bottom,
+                    scale,
+                    ..layout(20)
+                };
+                assert_eq!(l.cols(), 10);
+                assert_eq!(l.max_scroll(), 0);
+                assert_eq!(l.cell(0).y + l.gap_px() - l.top(), 8 * n);
+                assert_eq!(l.end() - (l.cell(19).y + l.cell_h() - 4 * n), 8 * n);
+                assert_eq!(l.hit(30 * n, l.top() + n), Hit::Empty);
+                assert_eq!(l.hit(30 * n, l.top() + 10 * n), Hit::Item(0));
+                let old = Layout { vertical_padding: None, h: 214 * n, ..l };
+                assert_eq!(old.max_scroll(), 0);
+                assert_eq!(old.cell(0).y, old.top());
+            }
+        }
+    }
+
+    #[test]
+    fn list_and_details_pad_both_ends_of_a_scrollable_column() {
+        for view in [View::List, View::Details] {
+            let mut l = Layout {
+                w: 180,
+                h: 210,
+                icon: 48,
+                desktop_line: Some(20),
+                view,
+                locked: true,
+                gap: Some(3),
+                vertical_padding: Some(8),
+                ..layout(12)
+            };
+            assert_eq!(l.cols(), 1);
+            assert_eq!(l.cell(0).y + 3 - l.top(), 8);
+            l.scroll = l.max_scroll();
+            assert!(l.scroll > 0);
+            let last = l.cell(11);
+            assert_eq!(l.end() - (last.y + 3 + l.icon()), 8);
+            assert_eq!(l.hit(last.x + 10, last.y + 20), Hit::Item(11));
+            assert_eq!(Layout { count: 0, ..l }.max_scroll(), 0);
         }
     }
 
