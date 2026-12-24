@@ -124,7 +124,7 @@ struct App {
     /// The size of the desktop's pictures.
     icon: i32,
     under: material::Under,
-    flush: Edges,
+    joins: geom::Contacts,
     press: Option<Press>,
     settle: u32,
     motion: anim::Motion,
@@ -166,10 +166,10 @@ fn refresh_joins() {
     let all = windows();
     let rects: Vec<_> = all.iter().filter_map(|&h| with(h, |a| a.visible(scale(h)))).collect();
     for (h, &r) in all.into_iter().zip(&rects) {
-        let flush = geom::contacts(r, area(r), &rects);
+        let joins = geom::contacts(r, area(r), &rects);
         with(h, |a| {
-            if a.flush != flush {
-                a.flush = flush;
+            if a.joins != joins {
+                a.joins = joins;
                 a.draw(h);
             }
         });
@@ -307,7 +307,7 @@ impl App {
             hwnd,
             &paint::Scene {
                 at: (place.x, place.y),
-                flush: self.flush,
+                joins: &self.joins,
                 options: &self.cfg.options,
                 opacity,
                 material,
@@ -1482,7 +1482,7 @@ fn create(cfg: Zone) -> Result<HWND, String> {
             scroll: 0,
             icon: desktop::icon_size().unwrap_or(48),
             under: Default::default(),
-            flush: Edges::default(),
+            joins: Default::default(),
             press: None,
             settle: 0,
             motion: anim::Motion::new(),

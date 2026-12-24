@@ -481,22 +481,45 @@ impl SnapTargets<'_> {
     }
 }
 
-/// Sides that meet the work area or a visible neighbour. Point contact alone
-/// does not join two sides. Windows rectangles have exclusive right/bottom edges.
-pub fn contacts(r: Rect, area: Rect, others: &[Rect]) -> Edges {
+/// Work-area edges stay flush. Neighbours share a single outline only
+/// along the part where their visible rectangles meet.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct Contacts {
+    pub work: Edges,
+    pub shared: Vec<Join>,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum Join {
+    Left(std::ops::Range<i32>),
+    Top(std::ops::Range<i32>),
+    Right(std::ops::Range<i32>),
+    Bottom(std::ops::Range<i32>),
+}
+
+pub fn contacts(r: Rect, area: Rect, others: &[Rect]) -> Contacts {
     let (right, bottom) = (r.x + r.w, r.y + r.h);
-    let mut e = Edges { left: r.x == area.x, top: r.y == area.y, right: right == area.x + area.w, bottom: bottom == area.y + area.h };
+    let work = Edges { left: r.x == area.x, top: r.y == area.y, right: right == area.x + area.w, bottom: bottom == area.y + area.h };
+    let mut shared = Vec::new();
     for o in others {
-        if r.y < o.y + o.h && o.y < bottom {
-            e.left |= r.x == o.x + o.w;
-            e.right |= right == o.x;
+        let y = (o.y - r.y).max(0)..(o.y + o.h - r.y).min(r.h);
+        if !y.is_empty() {
+            if r.x == o.x + o.w {
+                shared.push(Join::Left(y));
+            } else if right == o.x {
+                shared.push(Join::Right(y));
+            }
         }
-        if r.x < o.x + o.w && o.x < right {
-            e.top |= r.y == o.y + o.h;
-            e.bottom |= bottom == o.y;
+        let x = (o.x - r.x).max(0)..(o.x + o.w - r.x).min(r.w);
+        if !x.is_empty() {
+            if r.y == o.y + o.h {
+                shared.push(Join::Top(x));
+            } else if bottom == o.y {
+                shared.push(Join::Bottom(x));
+            }
         }
     }
-    e
+    Contacts { work, shared }
 }
 
 /// Where a new zone of `w` x `h` goes: the first place from the top left that touches none of `taken`; with none free, a step away
@@ -782,11 +805,20 @@ mod tests {
             let moved = t.stick(r, &Default::default());
             let sized = t.stick_edge(r, side, 88, 72, &Default::default());
             for result in [moved, sized] {
-                assert_eq!(contacts(result, area, t.others), side);
+                let expected = if side.left {
+                    Join::Left(0..result.h)
+                } else if side.right {
+                    Join::Right(0..result.h)
+                } else if side.top {
+                    Join::Top(0..result.w)
+                } else {
+                    Join::Bottom(0..result.w)
+                };
+                assert_eq!(contacts(result, area, t.others).shared, [expected]);
             }
         }
         let corner_only = Rect { x: 300, y: 100, ..center };
-        assert!(!contacts(corner_only, area, t.others).any());
+        assert!(contacts(corner_only, area, t.others).shared.is_empty());
         let narrow = Rect { x: 417, y: 350, w: 89, h: 100 };
         assert_eq!(t.stick_edge(narrow, Edges { right: true, ..Default::default() }, 88, 72, &Default::default()), narrow);
     }

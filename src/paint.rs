@@ -1,6 +1,6 @@
 //! Draws the zone into a premultiplied picture and hands it to Windows as a per-pixel transparent window.
 
-use crate::geom::{Layout, Rect};
+use crate::geom::{Contacts, Join, Layout, Rect};
 use crate::items::{wide, Item, Picture};
 use crate::look::{Ink, Look};
 use crate::options::{Options, View};
@@ -13,7 +13,7 @@ use windows::Win32::UI::WindowsAndMessaging::{UpdateLayeredWindow, ULW_ALPHA};
 pub struct Scene<'a> {
     /// Where the window goes, together with its new picture, so a resize from the left or the top does not jump.
     pub at: (i32, i32),
-    pub flush: crate::geom::Edges,
+    pub joins: &'a Contacts,
     pub options: &'a Options,
     /// The background, 0..=1.
     pub opacity: f32,
@@ -212,6 +212,37 @@ pub fn corner_radius(layout: &Layout, options: &Options, material: bool) -> f32 
     }
 }
 
+/// The right or lower window owns the shared stroke. Extend the other
+/// window's fill through its redundant border without moving either HWND.
+/// Clip previous-frame contacts during a resize or roll animation.
+fn shared_borders(c: &mut Canvas, joins: &Contacts, line: i32, radius: f32, stroke: u32) {
+    if c.w <= line || c.h <= line {
+        return;
+    }
+    let corner = radius.ceil() as i32;
+    for join in &joins.shared {
+        let (span, vertical, owner) = match join {
+            Join::Left(y) => (y, true, true),
+            Join::Top(x) => (x, false, true),
+            Join::Right(y) => (y, true, false),
+            Join::Bottom(x) => (x, false, false),
+        };
+        // Owners already have a normal border except across a monitor boundary.
+        if owner && !(if vertical { joins.work.left } else { joins.work.top }) {
+            continue;
+        }
+        let (length, depth, step, stride) = if vertical { (c.h, c.w, c.w, 1) } else { (c.w, c.h, 1, c.w) };
+        for p in span.start.max(corner)..span.end.min(length - corner) {
+            let base = p * step;
+            let color = if owner { stroke } else { c.px[(base + (depth - line - 1) * stride) as usize] };
+            let edge = if owner { 0 } else { depth - line };
+            for d in edge..edge + line {
+                c.px[(base + d * stride) as usize] = color;
+            }
+        }
+    }
+}
+
 fn shapes(c: &mut Canvas, s: &Scene) {
     let between = |hidden: f32, shown: f32| hidden + (shown - hidden) * s.seen;
     let content = s.content * s.seen;
@@ -219,10 +250,10 @@ fn shapes(c: &mut Canvas, s: &Scene) {
     let whole = Rect { x: 0, y: 0, w: l.w, h: l.h };
     let radius = corner_radius(l, s.options, s.material);
     let line = l.px(1).max(1);
-    // Carry the fill to every contacting edge. Keep the entire drop indicator.
+    // Keep screen and taskbar edges flush. Drop targets keep their full outline.
     let inset = |joined: bool| if joined && !s.drop { 0 } else { line };
-    let (left, right) = (inset(s.flush.left), inset(s.flush.right));
-    let (top, bottom) = (inset(s.flush.top), inset(s.flush.bottom));
+    let (left, right) = (inset(s.joins.work.left), inset(s.joins.work.right));
+    let (top, bottom) = (inset(s.joins.work.top), inset(s.joins.work.bottom));
     let inner = Rect { x: left, y: top, w: l.w - left - right, h: l.h - top - bottom };
     // the outline is the larger shape showing around the smaller one
     let (line_rgb, line_alpha) = if s.drop { (s.look.accent, 0.75) } else { (s.look.border.rgb, seen(s.look.border, 0.22)) };
@@ -240,6 +271,9 @@ fn shapes(c: &mut Canvas, s: &Scene) {
         let b = if l.title_y() + l.title_h() == l.h { bottom } else { line };
         let r = Rect { x: left, y: l.title_y() + t, w: inner.w, h: l.title_h() - t - b };
         c.round(r, inner_radius, rgb, s.seen * s.opacity, 0);
+    }
+    if !s.drop {
+        shared_borders(c, s.joins, line, radius, tint(line_rgb, between(TRACE_LINE, line_alpha)));
     }
     if content == 0.0 {
         return;
@@ -488,7 +522,7 @@ mod tests {
                         let options = Options { square_corners, header: Some(0xabcdef), ..Default::default() };
                         let scene = Scene {
                             at: (0, 0),
-                            flush: Default::default(),
+                            joins: &Contacts::default(),
                             options: &options,
                             opacity: 1.0,
                             material,
@@ -521,7 +555,10 @@ mod tests {
                             assert_eq!(px[y * 128 + 126], 0xffabcdef);
                             let flush = crate::geom::Edges { top: true, bottom: true, left: true, right: true };
                             px.fill(0);
-                            shapes(&mut Canvas { w: 128, h, px: &mut px }, &Scene { flush, ..scene });
+                            shapes(
+                                &mut Canvas { w: 128, h, px: &mut px },
+                                &Scene { joins: &Contacts { work: flush, ..Default::default() }, ..scene },
+                            );
                             for (edge, inside) in [(0, 1), (h as usize - 1, h as usize - 2)] {
                                 for x in [0, 64, 127] {
                                     assert_eq!(px[edge * 128 + x], px[inside * 128 + 64]);
@@ -532,6 +569,81 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn snapped_titles_and_bodies_share_one_border_only_where_they_touch() {
+        let look = crate::look::now();
+        let options = Options { square_corners: true, header: Some(0x121212), ..Default::default() };
+        let area = Rect { x: 0, y: 0, w: 1920, h: 1032 };
+        let vr = Rect { x: 1147, y: 1002, w: 228, h: 30 };
+        let related = Rect { x: 1375, y: 1002, w: 272, h: 30 };
+        let render = |r: Rect, work: Rect, others: &[Rect]| {
+            let layout = Layout {
+                columns: [200, 75, 150],
+                name_width: 0,
+                manual: None,
+                column_height: 20,
+                bottom: true,
+                locked: true,
+                view: View::Icons,
+                gap: None,
+                custom_width: None,
+                header: Some(30),
+                w: r.w,
+                h: r.h,
+                scale: 1.0,
+                icon: 48,
+                text: 108,
+                count: 0,
+                scroll: 0,
+            };
+            let scene = Scene {
+                at: (r.x, r.y),
+                joins: &crate::geom::contacts(r, work, others),
+                options: &options,
+                opacity: 1.0,
+                material: false,
+                seen: 1.0,
+                content: if r.h == 30 { 0.0 } else { 1.0 },
+                layout,
+                look: &look,
+                title: "",
+                items: &[],
+                cells: &[],
+                note: None,
+                hover: None,
+                selected: None,
+                drop: false,
+                mark: None,
+            };
+            let mut pixels = vec![0; (r.w * r.h) as usize];
+            shapes(&mut Canvas { w: r.w, h: r.h, px: &mut pixels }, &scene);
+            move |x: i32, y: i32| pixels[(y * r.w + x) as usize]
+        };
+        let left = render(vr, area, &[related]);
+        let right = render(related, area, &[vr]);
+        let stroke = left(0, 15);
+        let fill = left(1, 15);
+        assert_ne!(stroke, fill);
+        for y in 1..30 {
+            assert_eq!([left(226, y), left(227, y), right(0, y), right(1, y)], [fill, fill, stroke, fill]);
+        }
+        assert_eq!(render(vr, area, &[])(227, 15), stroke);
+        let expanded = Rect { y: 888, h: 144, ..vr };
+        let partial = render(expanded, area, &[related]);
+        assert_eq!(partial(227, 113), stroke);
+        assert_eq!(partial(227, 114), partial(226, 114));
+        assert_eq!(partial(227, 115), fill);
+        let upper = Rect { x: vr.x - 100, y: vr.y - 30, ..vr };
+        let above = render(upper, area, &[vr]);
+        let below = render(vr, area, &[upper]);
+        assert_eq!(above(99, 29), stroke);
+        assert_eq!([above(120, 29), below(20, 0), below(20, 1)], [fill, stroke, fill]);
+        // At a monitor seam the work areas normally suppress both strokes.
+        let first = render(vr, Rect { w: related.x, ..area }, &[related]);
+        let second = render(related, Rect { x: related.x, ..area }, &[vr]);
+        assert_eq!([first(227, 15), second(0, 15)], [fill, stroke]);
     }
 
     #[test]
