@@ -271,7 +271,8 @@ impl App {
             self.items.is_empty().then_some(t("Drop files, folders or shortcuts here", "Trage aici fișiere, foldere sau scurtături"));
         let look = self.cfg.options.styled(&look::now());
         let (opacity, place) = (self.cfg.opacity.min(100) as f32 / 100.0, self.cfg.rect().visible(layout.h, layout.bottom));
-        let material = !cfg!(test) && self.under.ready(hwnd, &look, layout.px(8) as f32);
+        let radius = paint::corner_radius(&layout, &self.cfg.options, true);
+        let material = !cfg!(test) && self.under.ready(hwnd, &look, radius);
         paint::show(
             hwnd,
             &paint::Scene {

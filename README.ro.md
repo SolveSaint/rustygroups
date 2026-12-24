@@ -12,6 +12,7 @@ rustyfiles (sau de Explorer) și sub toate celelalte ferestre, inclusiv după Wi
 
 - **Mutare:** trage de titlu. Aproape de marginea ecranului sau de altă zonă, zona se lipește de ea; tragi mai departe și se dezlipește. **Redimensionare:** trage de margini. În **Window settings** poți bloca poziția și dimensiunea zonei.
 - **Titlu:** alege marginea de sus sau de jos. La dublu clic, zona se strânge spre marginea aleasă.
+- **Colțuri:** dezactivează **Colțuri rotunjite** din Window settings pentru margini drepte, inclusiv când zona este strânsă.
 - **Vizualizare:** alege pictograme, listă sau detalii din **View**. Într-un folder, clic pe antetul unei coloane pentru sortare.
 - **Ordine:** trage iconița în alt loc din zonă; o linie albastră arată unde ajunge. La fel când vine de pe desktop sau din altă zonă.
   Într-un folder poți alege sortarea automată din **Sort by**. Pentru poziții fixe și spații libere, activează **Custom icon positions (keep gaps)**.

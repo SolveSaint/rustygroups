@@ -73,7 +73,7 @@ impl Canvas<'_> {
                 let dy = ((y as f32 + 0.5 - cy).abs() - (hh - radius)).max(0.0);
                 // (nearly every pixel is away from the corners, and this runs for each frame of the animation)
                 let far = if dx == 0.0 || dy == 0.0 { dx + dy } else { dx.hypot(dy) };
-                let cover = (radius - far + 0.5).clamp(0.0, 1.0);
+                let cover = if radius == 0.0 { 1.0 } else { (radius - far + 0.5).clamp(0.0, 1.0) };
                 if cover > 0.0 {
                     let p = &mut self.px[(y * self.w + x) as usize];
                     *p = over(*p, if cover == 1.0 { full } else { tint(rgb, alpha * cover) });
@@ -154,28 +154,33 @@ fn seen(i: Ink, least: f32) -> f32 {
     i.alpha.max(least)
 }
 
+/// Keep the painted frame and the material window behind it in sync.
+pub fn corner_radius(layout: &Layout, options: &Options, material: bool) -> f32 {
+    if options.square_corners { 0.0 } else { layout.px(if material { 8 } else { 10 }) as f32 }
+}
+
 fn shapes(c: &mut Canvas, s: &Scene) {
     let between = |hidden: f32, shown: f32| hidden + (shown - hidden) * s.seen;
     let content = s.content * s.seen;
     let l = &s.layout;
     let whole = Rect { x: 0, y: 0, w: l.w, h: l.h };
-    // (Windows rounds the material's corners by 8)
-    let radius = l.px(if s.material { 8 } else { 10 }) as f32;
+    let radius = corner_radius(l, s.options, s.material);
     let line = l.px(1).max(1);
     let inner = Rect { x: line, y: line, w: l.w - 2 * line, h: l.h - 2 * line };
     // the outline is the larger shape showing around the smaller one
     let (line_rgb, line_alpha) = if s.drop { (s.look.accent, 0.75) } else { (s.look.border.rgb, seen(s.look.border, 0.22)) };
     c.round(whole, radius, line_rgb, between(TRACE_LINE, line_alpha), 0);
-    clear(c, inner, radius - line as f32);
+    let inner_radius = (radius - line as f32).max(0.0);
+    clear(c, inner, inner_radius);
     let (fill, alpha) = if s.drop {
         (s.look.target(), s.opacity.max(0.6))
     } else {
         (s.look.window.rgb, (s.opacity * if s.material { s.look.window.alpha } else { 1.0 }).max(LEAST))
     };
-    c.round(inner, radius - line as f32, fill, between(TRACE_FILL, alpha), 0);
+    c.round(inner, inner_radius, fill, between(TRACE_FILL, alpha), 0);
     if let Some(rgb) = s.options.header {
         let r = Rect { x: line, y: l.title_y() + line, w: inner.w, h: l.title_h() - 2 * line };
-        c.round(r, (radius - line as f32).max(1.), rgb, s.seen * s.opacity, 0);
+        c.round(r, inner_radius, rgb, s.seen * s.opacity, 0);
     }
     if content == 0.0 {
         return;
@@ -235,7 +240,7 @@ fn clear(c: &mut Canvas, r: Rect, radius: f32) {
         for x in r.x.max(0)..(r.x + r.w).min(c.w) {
             let dx = ((x as f32 + 0.5 - cx).abs() - (hw - radius)).max(0.0);
             let dy = ((y as f32 + 0.5 - cy).abs() - (hh - radius)).max(0.0);
-            let keep = 1.0 - (radius - dx.hypot(dy) + 0.5).clamp(0.0, 1.0);
+            let keep = if radius == 0.0 { 0.0 } else { 1.0 - (radius - dx.hypot(dy) + 0.5).clamp(0.0, 1.0) };
             let p = &mut c.px[(y * c.w + x) as usize];
             let ch = |s: u32| ((((*p >> s) & 255) as f32 * keep).round() as u32) << s;
             *p = ch(24) | ch(16) | ch(8) | ch(0);
@@ -372,6 +377,42 @@ unsafe fn words(w: i32, h: i32, bits: *const u8, s: &Scene) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn square_frames_have_no_transparent_corners() {
+        let look = crate::look::now();
+        for bottom in [false, true] {
+            for h in [30, 110] {
+                for material in [false, true] {
+                    let layout = Layout {
+                        columns: [200, 75, 150], column_height: 20, bottom, locked: true, view: View::Icons, gap: None,
+                        custom_width: None, header: Some(30), w: 128, h, scale: 1.0, icon: 32, text: 100, count: 0, scroll: 0,
+                    };
+                    for square_corners in [false, true] {
+                        let options = Options { square_corners, header: Some(0xabcdef), ..Default::default() };
+                        let scene = Scene {
+                            at: (0, 0), options: &options, opacity: 1.0, material, seen: 1.0, content: if h == 30 { 0.0 } else { 1.0 },
+                            layout, look: &look, title: "", items: &[], cells: &[], note: None, hover: None, selected: None,
+                            drop: false, mark: None,
+                        };
+                        let mut px = vec![0; (128 * h) as usize];
+                        shapes(&mut Canvas { w: 128, h, px: &mut px }, &scene);
+                        for y in [0, h as usize - 1] {
+                            for x in [0, 127] {
+                                assert_eq!(px[y * 128 + x] != 0, square_corners);
+                                if square_corners { assert_eq!(px[y * 128 + x], px[y * 128 + 64]); }
+                            }
+                        }
+                        if square_corners {
+                            let y = (layout.title_y() + 1) as usize;
+                            assert_eq!(px[y * 128 + 1], 0xffabcdef);
+                            assert_eq!(px[y * 128 + 126], 0xffabcdef);
+                        }
+                    }
+                }
+            }
+        }
+    }
 
     #[test]
     fn blending() {

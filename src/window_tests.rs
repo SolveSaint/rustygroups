@@ -156,7 +156,17 @@ fn hidden_desktop_windows() {
         let zone = with(h, |a| a.cfg.clone()).unwrap();
         settings::append(menu, &zone);
         assert_eq!(GetMenuItemCount(menu), 2);
+        let settings_menu = GetSubMenu(menu, 0);
+        let checked = GetMenuState(settings_menu, 37, MF_BYCOMMAND);
+        assert_ne!(checked, u32::MAX);
+        assert_eq!(checked & MF_CHECKED.0 != 0, !zone.options.square_corners);
         let _ = DestroyMenu(menu);
+        assert!(settings::handle(h, 37));
+        let changed = config::load(&dir).unwrap();
+        assert_eq!(changed[0].options.square_corners, !zone.options.square_corners);
+        assert_eq!(changed[0].rect(), zone.rect());
+        assert!(settings::handle(h, 37));
+        assert_eq!(config::load(&dir).unwrap()[0], zone);
         if !zone.options.locked {
             settings::handle(h, 20);
         }

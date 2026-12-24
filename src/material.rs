@@ -36,8 +36,8 @@ fn strength(alpha: f32) -> u8 {
 #[derive(Default)]
 pub struct Under {
     hwnd: Option<HWND>,
-    /// The material (Windows' number) and dark or light, as last set.
-    set: Option<(i32, bool)>,
+    /// The last material, dark mode and corner preference applied to the backdrop.
+    set: Option<(i32, bool, bool)>,
     /// Windows refused: before Windows 11 22H2 there is none.
     none: bool,
     strength: u8,
@@ -111,7 +111,8 @@ impl Under {
             self.hide();
             return false;
         };
-        if self.set == Some((kind, dark)) {
+        let rounded = radius > 0.0;
+        if self.set == Some((kind, dark, rounded)) {
             return true;
         }
         let Some(h) = self.hwnd.or_else(|| create(WS_EX_LAYERED)) else { return false };
@@ -123,12 +124,12 @@ impl Under {
             return false;
         }
         let _ = set(DWMWA_USE_IMMERSIVE_DARK_MODE, dark as i32);
-        let _ = set(DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND.0);
+        let _ = set(DWMWA_WINDOW_CORNER_PREFERENCE, if rounded { DWMWCP_ROUND.0 } else { DWMWCP_DONOTROUND.0 });
         // the zone has its own outline
         let _ = set(DWMWA_BORDER_COLOR, DWMWA_COLOR_NONE as i32);
         let all = MARGINS { cxLeftWidth: -1, cxRightWidth: -1, cyTopHeight: -1, cyBottomHeight: -1 };
         let _ = unsafe { DwmExtendFrameIntoClientArea(h, &all) };
-        (self.set, self.asleep) = (Some((kind, dark)), true);
+        (self.set, self.asleep) = (Some((kind, dark, rounded)), true);
         true
     }
 
@@ -142,7 +143,7 @@ impl Under {
             return false;
         }
         rf_glass::set_look(look.glass);
-        let options = rf_glass::GlassOptions { radius_px: Some(radius), cut_corners: true, ..rf_glass::GlassOptions::window(look.dark) };
+        let options = rf_glass::GlassOptions { radius_px: Some(radius), cut_corners: radius > 0.0, ..rf_glass::GlassOptions::window(look.dark) };
         if self.glass == Some(options) {
             return true;
         }

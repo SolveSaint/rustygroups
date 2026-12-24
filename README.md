@@ -19,6 +19,7 @@ In rustyfiles' look, here HyperGlass in its dark theme and Acrylic in its light 
 - **Move:** drag the title. Near an edge of the screen or another zone it sticks; drag further and it comes free.
   **Size:** drag the edges freely. Right-click › Window settings › Lock position and size to keep a zone in place.
 - **Title bar:** choose Top or Bottom in Window settings. Double-click the title to collapse toward that edge.
+- **Corners:** turn off **Rounded corners** in Window settings for square edges, including when collapsed.
 - **View:** choose Icons, List or Details. In a folder, click a column heading to sort by name, size or date modified.
 - **Appearance:** each zone can override icon size, spacing, font, colors and opacity in Window settings.
 - **Add:** drag icons from the desktop into the zone. The files **stay in the Desktop folder**; the zone only hides them on the desktop

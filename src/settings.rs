@@ -40,6 +40,7 @@ pub fn append(m: HMENU, z: &Zone) {
             check(p, 22, "Bottom — collapse downward", o.bottom);
         });
         check(s, 23, "Center title", o.centered);
+        check(s, 37, t("Rounded corners", "Colțuri rotunjite"), !o.square_corners);
         submenu(s, "View", |p| {
             check(p, 24, "Icons", o.view == View::Icons);
             check(p, 25, "List", o.view == View::List);
@@ -130,6 +131,7 @@ fn change(z: &mut Zone, id: usize) {
         34 => o.grid = !o.grid,
         35 => o.positions.clear(),
         36 => o.recycle_bin = !o.recycle_bin,
+        37 => o.square_corners = !o.square_corners,
         32 => o.descending = !o.descending,
         33 => {
             o.sort = Sort::Size;
@@ -170,7 +172,7 @@ pub fn handle(hwnd: HWND, id: usize) -> bool {
         }
         return true;
     }
-    if !(20..=36).contains(&id) && !(50..=57).contains(&id) && !(1000..=1300).contains(&id) {
+    if !(20..=37).contains(&id) && !(50..=57).contains(&id) && !(1000..=1300).contains(&id) {
         return false;
     }
     with(hwnd, |a| {

@@ -27,6 +27,7 @@ pub struct Options {
     pub recycle_bin: bool,
     pub locked: bool,
     pub bottom: bool,
+    pub square_corners: bool,
     pub view: View,
     pub sort: Sort,
     pub descending: bool,
