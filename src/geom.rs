@@ -14,7 +14,15 @@ impl Rect {
     }
 }
 
-pub const MIN_H: i32 = 110;
+pub const MIN_H: i32 = 72;
+use crate::options::View;
+
+impl Rect {
+    /// The saved rectangle always describes the expanded zone.
+    pub fn visible(self, height: i32, bottom: bool) -> Self {
+        Self { y: if bottom { self.y + self.h - height } else { self.y }, h: height, ..self }
+    }
+}
 
 /// Which edges a resize moves.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
@@ -47,12 +55,22 @@ pub enum Hit {
     Edge(Edges),
     Title,
     Item(usize),
+    Column(usize),
+    Scroll,
     Empty,
 }
 
 /// How a zone of `w` x `h` lays out `count` items at `scale` (1.0 = 96 dpi).
 #[derive(Clone, Copy, Debug)]
 pub struct Layout {
+    pub columns: [i32; 3],
+    pub column_height: i32,
+    pub bottom: bool,
+    pub locked: bool,
+    pub view: View,
+    pub gap: Option<i32>,
+    pub custom_width: Option<i32>,
+    pub header: Option<i32>,
     pub w: i32,
     pub h: i32,
     pub scale: f32,
@@ -73,37 +91,127 @@ impl Layout {
         ((v as f32 + t as f32 * self.text as f32 / 100.0) * self.scale).round() as i32
     }
     pub fn title_h(&self) -> i32 {
-        self.with_text(14, 18)
+        self.header.map(|v| self.px(v.clamp(20, 80))).unwrap_or_else(|| self.with_text(14, 18)).min(self.h)
+    }
+    pub fn title_y(&self) -> i32 {
+        if self.bottom {
+            self.h - self.title_h()
+        } else {
+            0
+        }
+    }
+    pub fn body(&self) -> i32 {
+        if self.bottom {
+            0
+        } else {
+            self.title_h()
+        }
+    }
+    pub fn header_h(&self) -> i32 {
+        if self.view == View::Details {
+            self.px(self.column_height.clamp(18, 64)).min(self.h - self.title_h())
+        } else {
+            0
+        }
+    }
+    pub fn top(&self) -> i32 {
+        self.body() + self.header_h()
+    }
+    pub fn end(&self) -> i32 {
+        self.body() + self.h - self.title_h()
+    }
+    pub fn details(&self) -> [Rect; 3] {
+        let space = (self.w - self.px(16)).max(3);
+        let [name, size, date] = self.columns.map(|x| self.px(x.clamp(30, 2000)));
+        let mut sizes = [name, size, date];
+        let total = name + size + date;
+        if total > space {
+            let a = space * name / total;
+            let b = space * size / total;
+            sizes = [a, b, space - a - b];
+        } else {
+            sizes[0] += space - total;
+        }
+        let mut x = 0;
+        sizes.map(|w| {
+            let r = Rect { x, y: self.body(), w, h: self.header_h() };
+            x += w;
+            r
+        })
+    }
+    pub fn thumb(&self) -> Option<Rect> {
+        let track = self.end() - self.top();
+        let max = self.max_scroll();
+        if track <= self.px(16) || max <= 0 {
+            return None;
+        }
+        let height = (track * track / (track + max)).max(self.px(16)).min(track - 1);
+        let offset = (self.scroll as i64 * (track - height) as i64 / max as i64) as i32;
+        Some(Rect { x: self.w - self.px(14), y: self.top() + offset, w: self.px(8), h: height })
+    }
+    pub fn scroll_to(&self, y: i32, grab: i32) -> i32 {
+        let Some(t) = self.thumb() else { return 0 };
+        let range = (self.end() - self.top() - t.h).max(1);
+        ((y - self.top() - grab).clamp(0, range) as i64 * self.max_scroll() as i64 / range as i64) as i32
+    }
+    pub fn gap_px(&self) -> i32 {
+        self.px(self.gap.unwrap_or(6).clamp(0, 40))
     }
     pub fn icon(&self) -> i32 {
         self.px(self.icon)
     }
     fn pad(&self) -> i32 {
-        self.px(8)
+        self.gap.map(|_| self.gap_px()).unwrap_or(self.px(8))
     }
     /// Around the picture there is as much room as on the desktop of rustyfiles (76 x 82 for a picture of 32).
     pub fn cell_h(&self) -> i32 {
+        if self.view != View::Icons {
+            return self.icon().max(self.with_text(0, 18)) + self.gap_px() * 2;
+        }
+        if self.gap.is_some() {
+            return self.icon() + self.with_text(0, 33) + 2 * self.gap_px();
+        }
         self.with_text(self.icon + 15, 35)
     }
     pub fn cols(&self) -> i32 {
+        if self.view != View::Icons {
+            return 1;
+        }
         ((self.w - 2 * self.pad()) / self.cell_w()).max(1)
     }
     fn cell_w(&self) -> i32 {
+        let available = (self.w - 2 * self.pad()).max(1);
+        if self.view != View::Icons {
+            return available;
+        }
+        if let Some(w) = self.custom_width {
+            return (self.px(w.clamp(24, 300)).max(self.icon()) + 2 * self.gap_px()).min(available);
+        }
+        if self.gap.is_some() {
+            return (self.icon().max(self.with_text(0, 58)) + 2 * self.gap_px()).min(available);
+        }
         self.with_text(self.icon, 44)
     }
     /// The width that `cols` columns fill, with nothing left over.
+    #[cfg(test)]
     pub fn width(&self, cols: i32) -> i32 {
         2 * self.pad() + cols.max(1) * self.cell_w()
     }
     /// The width nearest to `w` that columns fill.
+    #[cfg(test)]
     pub fn snap(&self, w: i32) -> i32 {
         self.width((w - 2 * self.pad() + self.cell_w() / 2) / self.cell_w())
     }
     /// Where something let go at (`x`, `y`) goes: before which item (`count`: after the last), and the line that shows it.
+    pub fn grid_at(&self, x: i32, y: i32) -> usize {
+        let col = ((x - self.pad()) / self.cell_w()).clamp(0, self.cols() - 1);
+        let row = (y - self.top() + self.scroll).max(0) / self.cell_h();
+        (row * self.cols() + col) as usize
+    }
     pub fn slot(&self, x: i32, y: i32) -> (usize, Rect) {
         let (cols, cw, ch, n) = (self.cols(), self.cell_w(), self.cell_h(), self.count as i32);
-        let down = y - self.title_h() + self.scroll;
-        let top = |row: i32| self.title_h() + row * ch - self.scroll;
+        let down = y - self.top() + self.scroll;
+        let top = |row: i32| self.top() + row * ch - self.scroll;
         let thick = self.px(3).max(2);
         if cols == 1 {
             // one under the other: above or below, not left or right
@@ -116,27 +224,33 @@ impl Layout {
     }
     pub fn max_scroll(&self) -> i32 {
         let rows = (self.count as i32 + self.cols() - 1) / self.cols();
-        (rows * self.cell_h() + self.pad() - (self.h - self.title_h())).max(0)
+        (rows * self.cell_h() + self.pad() - (self.end() - self.top())).max(0)
     }
     pub fn cell(&self, i: usize) -> Rect {
         let (col, row) = (i as i32 % self.cols(), i as i32 / self.cols());
-        Rect {
-            x: self.pad() + col * self.cell_w(),
-            y: self.title_h() + row * self.cell_h() - self.scroll,
-            w: self.cell_w(),
-            h: self.cell_h(),
-        }
+        Rect { x: self.pad() + col * self.cell_w(), y: self.top() + row * self.cell_h() - self.scroll, w: self.cell_w(), h: self.cell_h() }
     }
     pub fn hit(&self, x: i32, y: i32) -> Hit {
         let e = self.px(6);
         let edges = Edges { left: x < e, top: y < e, right: x >= self.w - e, bottom: y >= self.h - e };
-        if edges.any() {
+        if !self.locked && edges.any() {
             return Hit::Edge(edges);
         }
-        if y < self.title_h() {
+        if y >= self.body() && y < self.top() {
+            return self.details().iter().position(|r| r.contains(x, y)).map(Hit::Column).unwrap_or(Hit::Empty);
+        }
+        if y < self.top() || y >= self.end() {
             return Hit::Title;
         }
-        (0..self.count).find(|&i| self.cell(i).contains(x, y)).map_or(Hit::Empty, Hit::Item)
+        if x >= self.w - self.px(16) && self.thumb().is_some() {
+            return Hit::Scroll;
+        }
+        let i = self.grid_at(x, y);
+        if i < self.count && self.cell(i).contains(x, y) {
+            Hit::Item(i)
+        } else {
+            Hit::Empty
+        }
     }
 }
 
@@ -230,13 +344,56 @@ mod tests {
     use super::*;
 
     fn layout(count: usize) -> Layout {
-        Layout { w: 360, h: 240, scale: 1.0, icon: 32, text: 100, count, scroll: 0 }
+        Layout {
+            columns: [200, 75, 150],
+            column_height: 20,
+            bottom: false,
+            locked: false,
+            view: View::Icons,
+            gap: None,
+            custom_width: None,
+            header: None,
+            w: 360,
+            h: 240,
+            scale: 1.0,
+            icon: 32,
+            text: 100,
+            count,
+            scroll: 0,
+        }
     }
 
     #[test]
+    fn bottom_title_is_stationary_and_does_not_steal_item_clicks() {
+        let full = Rect { x: -500, y: 600, w: 441, h: 432 };
+        for h in [432, 379, 166, 32] {
+            let r = full.visible(h, true);
+            let l = Layout { bottom: true, locked: true, h, ..layout(20) };
+            assert_eq!(r.y + l.title_y(), 1000);
+            assert_eq!(l.hit(1, h - 2), Hit::Title);
+            if h > 32 {
+                assert_eq!(l.hit(20, 10), Hit::Item(0));
+            }
+            assert_eq!(full.visible(h, false).y, 600);
+        }
+    }
+    #[test]
+    fn details_header_and_thumb_stay_out_of_rows() {
+        let l = Layout { view: View::Details, bottom: true, locked: true, w: 465, h: 558, icon: 48, gap: Some(3), ..layout(20) };
+        assert_eq!(l.hit(120, 10), Hit::Column(0));
+        assert_eq!(l.hit(235, 10), Hit::Column(1));
+        assert_eq!(l.hit(310, 10), Hit::Column(2));
+        assert_eq!(l.cell(0).y, 20);
+        assert_eq!(l.cell_h(), 54);
+        assert_eq!(l.hit(100, 55), Hit::Item(0));
+        assert_eq!(l.hit(12, 550), Hit::Title);
+        assert_eq!(l.scroll_to(558, 0), l.max_scroll());
+        assert_eq!(l.hit(455, 80), Hit::Scroll);
+    }
+    #[test]
     fn every_cell_is_hit_at_its_middle_and_stays_in_the_window() {
         for (scale, icon) in [(1.0, 32), (1.25, 48), (1.5, 32), (2.0, 48), (1.0, 96)] {
-            let l = Layout { w: 700, h: 900, scale, icon, text: 100, count: 9, scroll: 0 };
+            let l = Layout { w: 700, h: 900, scale, icon, ..layout(9) };
             for i in 0..l.count {
                 let c = l.cell(i);
                 assert!(c.x >= 0 && c.x + c.w <= l.w, "{c:?}");

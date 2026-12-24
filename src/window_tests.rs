@@ -1,0 +1,211 @@
+//! Exercise the real window procedure, persistence and painting without showing windows.
+//! The optional Portals import and local PNGs are opt-in, never CI artifacts.
+use super::*;
+use std::time::{Duration, Instant};
+thread_local! {pub static CAPTURE:RefCell<Option<PathBuf>>=const{RefCell::new(None)};}
+fn pump(ms: u64) {
+    let until = Instant::now() + Duration::from_millis(ms);
+    unsafe {
+        while Instant::now() < until {
+            let mut msg = MSG::default();
+            while PeekMessageW(&mut msg, None, 0, 0, PM_REMOVE).as_bool() {
+                let _ = TranslateMessage(&msg);
+                DispatchMessageW(&msg);
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+}
+#[test]
+fn hidden_desktop_windows() {
+    let dir = std::env::temp_dir().join(format!("rg-test-{}", std::process::id()));
+    let input = dir.join("sample");
+    std::fs::create_dir_all(&input).unwrap();
+    std::fs::write(input.join("sample.txt"), "sample").unwrap();
+    let mut sample = config::fresh("Sample".into(), Rect { x: 20, y: 20, w: 415, h: 330 });
+    sample.folder = Some(input.clone());
+    let private = std::env::var_os("RG_TEST_PORTALS");
+    let zones = if let Some(path) = std::env::var_os("RG_TEST_BACKUP") {
+        layouts::restore(&PathBuf::from(path)).unwrap()
+    } else if let Some(path) = private {
+        layouts::portals(&PathBuf::from(path)).unwrap()
+    } else {
+        vec![sample]
+    };
+    let total = zones.len();
+    STORE.with(|s| *s.borrow_mut() = Store { dir: dir.clone(), zones: zones.iter().map(|z| (0, z.clone())).collect() });
+    unsafe {
+        OleInitialize(None).unwrap();
+        paint::start();
+        let class = WNDCLASSW {
+            style: CS_DBLCLKS,
+            lpfnWndProc: Some(proc),
+            hInstance: GetModuleHandleW(None).unwrap().into(),
+            lpszClassName: names().0,
+            ..Default::default()
+        };
+        assert_ne!(RegisterClassW(&class), 0);
+        for zone in zones {
+            assert!(zone.folder.is_some() && zone.members.is_empty());
+            create(zone).unwrap();
+        }
+        let all = windows();
+        assert_eq!(all.len(), total);
+        let until = Instant::now() + Duration::from_secs(12);
+        while Instant::now() < until && all.iter().any(|h| with(*h, |a| a.items.is_empty()).unwrap()) {
+            pump(50)
+        }
+        let mut items = 0;
+        for (i, h) in all.iter().copied().enumerate() {
+            assert!(!IsWindowVisible(h).as_bool());
+            with(h, |a| {
+                assert!(a.note.is_none(), "zone {i} failed to load");
+                items += a.items.len();
+                if let Some(dest) = std::env::var_os("RG_TEST_PREVIEW") {
+                    if let Some(name) = std::env::var_os("RG_TEST_ZONE") {
+                        if a.cfg.title != name.to_string_lossy() {
+                            return;
+                        }
+                    }
+                    let dest = PathBuf::from(dest);
+                    CAPTURE.with(|p| p.replace(Some(dest.join(format!("zone-{i}-saved.png")))));
+                    a.draw(h);
+                    if a.cfg.options.recycle_bin {
+                        let index = a.items.iter().position(|item| desktop::is_bin(&item.path)).unwrap();
+                        assert!(a.items[index].icon.is_some());
+                        if a.cfg.options.custom_grid() {
+                            let l = a.layout(scale(h));
+                            let cell = l.cell(a.cells[index]);
+                            assert_eq!(l.hit(cell.x + cell.w / 2, cell.y + cell.h / 2), Hit::Item(a.cells[index]));
+                        }
+                    }
+                    let saved = a.cfg.clone();
+                    for (mode, w) in [(options::View::List, 221), (options::View::Details, 465), (options::View::Icons, 802)] {
+                        a.cfg.w = w;
+                        a.cfg.h = if mode == options::View::Icons { 218 } else { 558 };
+                        a.cfg.options.view = mode;
+                        CAPTURE.with(|p| p.replace(Some(dest.join(format!("zone-{i}-{mode:?}.png")))));
+                        a.draw(h);
+                    }
+                    a.cfg = saved;
+                }
+            });
+        }
+        assert!(items > 0);
+        println!("{} hidden windows, {} items", all.len(), items);
+        let h = all[0];
+        let bin_pixels =
+            || with(h, |a| a.items.iter().find(|i| desktop::is_bin(&i.path)).and_then(|i| i.icon.as_ref()).map(|p| p.px.clone())).flatten();
+        let wait_bin = |previous: Option<&Vec<u32>>| {
+            let end = Instant::now() + Duration::from_secs(10);
+            loop {
+                pump(50);
+                if let Some(px) = bin_pixels() {
+                    if Some(&px) != previous {
+                        return px;
+                    }
+                }
+                assert!(Instant::now() < end, "missing Recycle Bin update");
+            }
+        };
+        if with(h, |a| a.cfg.options.recycle_bin).unwrap() {
+            settings::handle(h, 36);
+            let limit = Instant::now() + Duration::from_secs(10);
+            while bin_pixels().is_some() && Instant::now() < limit {
+                pump(50);
+            }
+            assert!(bin_pixels().is_none());
+        }
+        items::TEST_BIN.store(0, Ordering::Relaxed);
+        settings::handle(h, 36);
+        let empty = wait_bin(None);
+        let show_bin = |name: &str| {
+            if let Some(dest) = std::env::var_os("RG_TEST_PREVIEW") {
+                with(h, |a| {
+                    let saved = a.cfg.clone();
+                    a.cfg.w = 465;
+                    a.cfg.h = 242;
+                    a.cfg.options.view = options::View::Details;
+                    a.cfg.options.sort = options::Sort::Manual;
+                    a.cfg.options.order.insert(0, PathBuf::from(desktop::BIN));
+                    a.cfg.options.sort_items(&mut a.items);
+                    CAPTURE.with(|p| p.replace(Some(PathBuf::from(dest).join(format!("bin-{name}.png")))));
+                    a.draw(h);
+                    a.cfg = saved;
+                    a.cfg.options.sort_items(&mut a.items);
+                });
+            }
+        };
+        show_bin("empty");
+        items::TEST_BIN.store(1, Ordering::Relaxed);
+        let full = wait_bin(Some(&empty));
+        show_bin("full");
+        items::TEST_BIN.store(0, Ordering::Relaxed);
+        assert!(wait_bin(Some(&full)) == empty);
+        assert!(config::load(&dir).unwrap()[0].options.recycle_bin);
+        settings::handle(h, 36);
+        items::TEST_BIN.store(-1, Ordering::Relaxed);
+        let limit = Instant::now() + Duration::from_secs(10);
+        while bin_pixels().is_some() && Instant::now() < limit {
+            pump(50);
+        }
+        assert!(bin_pixels().is_none());
+        assert_eq!(std::fs::read_dir(&input).unwrap().count(), 1);
+        println!("Verified empty -> full -> empty via simulated counts in a hidden window");
+        let menu = CreatePopupMenu().unwrap();
+        let zone = with(h, |a| a.cfg.clone()).unwrap();
+        settings::append(menu, &zone);
+        assert_eq!(GetMenuItemCount(menu), 2);
+        let _ = DestroyMenu(menu);
+        if !zone.options.locked {
+            settings::handle(h, 20);
+        }
+        settings::handle(h, 22);
+        with(h, |a| {
+            a.cfg.rolled = false;
+            a.peek = true;
+            a.linger = 0;
+            a.draw(h);
+        });
+        let r = with(h, |a| a.cfg.rect()).unwrap();
+        let header = LPARAM((((r.h - 14) << 16) | 60) as isize);
+        SendMessageW(h, WM_LBUTTONDOWN, WPARAM(0), header);
+        assert!(with(h, |a| a.press.is_none()).unwrap());
+        SendMessageW(h, WM_LBUTTONUP, WPARAM(0), header);
+        SendMessageW(h, WM_LBUTTONDBLCLK, WPARAM(0), header);
+        pump(650);
+        let mut collapsed = RECT::default();
+        GetWindowRect(h, &mut collapsed).unwrap();
+        assert_eq!(collapsed.bottom, r.y + r.h);
+        assert!(collapsed.top > r.y);
+        with(h, |a| {
+            a.linger = 8;
+            a.open(h);
+        });
+        pump(450);
+        let mut expanded = RECT::default();
+        GetWindowRect(h, &mut expanded).unwrap();
+        assert_eq!(expanded.top, r.y);
+        assert_eq!(expanded.bottom, collapsed.bottom);
+        settings::handle(h, 21);
+        with(h, |a| {
+            a.peek = false;
+            a.draw(h);
+        });
+        pump(650);
+        GetWindowRect(h, &mut collapsed).unwrap();
+        assert_eq!(collapsed.top, r.y);
+        assert!(collapsed.bottom < expanded.bottom);
+        let read = config::load(&dir).unwrap();
+        assert_eq!(read.len(), total);
+        assert!(read[0].options.locked && !read[0].options.bottom);
+        assert_eq!(read[0].rect(), r);
+        quit(h);
+        assert!(windows().is_empty());
+        OleUninitialize();
+    }
+    std::fs::remove_file(input.join("sample.txt")).unwrap();
+    std::fs::remove_dir(input).unwrap();
+    std::fs::remove_file(dir.join("config.json")).unwrap();
+    let _ = std::fs::remove_dir(dir);
+}

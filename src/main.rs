@@ -10,10 +10,15 @@ mod desktop;
 mod geom;
 mod items;
 mod lang;
+mod layouts;
 mod look;
 mod material;
+mod options;
 mod paint;
+mod settings;
 mod transfer;
+#[cfg(test)]
+mod window_tests;
 mod zorder;
 
 use config::{Member, Zone};
@@ -88,12 +93,13 @@ const MENU_AUTO: usize = 12;
 const MENU_ENGLISH: usize = 13;
 const MENU_ROMANIAN: usize = 14;
 /// Plus the place in the list of what can be added.
-const MENU_ADD: usize = 300;
+const MENU_ADD: usize = 2000;
 /// Plus the percentage.
 const MENU_OPACITY: usize = 100;
 
 enum Press {
     Move { from: POINT, start: Rect },
+    Scroll { grab: i32 },
     Size { from: POINT, start: Rect, edges: Edges },
     Item { from: POINT, index: usize },
 }
@@ -107,6 +113,7 @@ struct App {
     shared: Shared,
     stop: Arc<AtomicBool>,
     items: Vec<Item>,
+    cells: Vec<usize>,
     note: Option<String>,
     hover: Option<usize>,
     selected: Option<usize>,
@@ -139,6 +146,7 @@ struct Store {
 
 thread_local! {
     static ZONES: RefCell<Vec<App>> = const { RefCell::new(Vec::new()) };
+    static RELOAD:RefCell<Option<Vec<Zone>>>=const{RefCell::new(None)};
     static STORE: RefCell<Store> = const { RefCell::new(Store { dir: PathBuf::new(), zones: Vec::new() }) };
 }
 
@@ -177,19 +185,37 @@ fn scale(hwnd: HWND) -> f32 {
 
 impl App {
     fn layout(&self, scale: f32) -> Layout {
-        let mut l = Layout { w: self.cfg.w, h: self.cfg.h, scale, icon: self.icon, text: look::now().percent, count: self.items.len(), scroll: self.scroll };
+        let o = &self.cfg.options;
+        let icon = o.icon.unwrap_or(self.icon).clamp(16, 128);
+        let icon = if o.view == options::View::Icons { icon } else { icon.min(96) };
+        let mut l = Layout {
+            w: self.cfg.w,
+            h: self.cfg.h,
+            scale,
+            icon,
+            text: o.font_size.map(|n| n.clamp(8, 32) * 100 / 12).unwrap_or(look::now().percent),
+            count: self.items.len(),
+            scroll: self.scroll,
+            columns: o.columns.unwrap_or([200, 75, 150]),
+            column_height: o.column_height.unwrap_or(20),
+            bottom: o.bottom,
+            locked: o.locked,
+            view: o.view,
+            gap: o.gap,
+            custom_width: o.cell_width,
+            header: o.title_height,
+        };
+        if o.custom_grid() {
+            if let Some(max) = self.cells.iter().max() {
+                l.count = *max + 1;
+            }
+        }
         l.h = l.title_h() + ((l.h - l.title_h()) as f32 * self.motion.open()).round() as i32;
         l.scroll = l.scroll.clamp(0, l.max_scroll());
         l
     }
-    /// Makes the zone as wide as `cols` columns. The left side stays, or the right one of a zone at the right edge of the screen: a
-    /// change there and back leaves the zone where it was.
-    fn fit(&mut self, hwnd: HWND, cols: i32) {
-        let (old, screen) = (self.cfg.rect(), area(self.cfg.rect()));
-        let w = self.layout(scale(hwnd)).width(cols);
-        let gap = screen.x + screen.w - (old.x + old.w);
-        let right = gap < 16 && gap < old.x - screen.x;
-        self.cfg.set_rect(Rect { w, x: if right { old.x + old.w - w } else { old.x }, ..old });
+    fn visible(&self, scale: f32) -> Rect {
+        self.cfg.rect().visible(self.layout(scale).h, self.cfg.options.bottom)
     }
     /// Puts the items `paths` before the item that is now at place `at`, in the picture at once.
     fn arrange(&mut self, paths: &[PathBuf], at: usize) {
@@ -203,7 +229,11 @@ impl App {
     }
     /// Its height when the pointer is away.
     fn rest(&self, scale: f32) -> i32 {
-        if self.cfg.rolled { self.layout(scale).title_h() } else { self.cfg.h }
+        if self.cfg.rolled {
+            self.layout(scale).title_h()
+        } else {
+            self.cfg.h
+        }
     }
     fn collapsed(&self) -> bool {
         self.cfg.rolled && !self.peek
@@ -234,16 +264,19 @@ impl App {
         // whatever changed, the picture moves to the new state from where it is now
         let on = |b: bool| if b { 1.0 } else { 0.0 };
         self.motion.aim(on(!self.collapsed()), on(!self.ghost()), hwnd, WM_FRAME);
+        self.cells = self.cfg.options.cells(&self.items, self.layout(scale(hwnd)).cols() as usize);
         let layout = self.layout(scale(hwnd));
         self.scroll = layout.scroll;
-        let empty = self.items.is_empty().then_some(t("Drop files, folders or shortcuts here", "Trage aici fișiere, foldere sau scurtături"));
-        let look = look::now();
-        let (opacity, place) = (self.cfg.opacity.min(100) as f32 / 100.0, Rect { w: layout.w, h: layout.h, ..self.cfg.rect() });
-        let material = self.under.ready(hwnd, &look, layout.px(8) as f32);
+        let empty =
+            self.items.is_empty().then_some(t("Drop files, folders or shortcuts here", "Trage aici fișiere, foldere sau scurtături"));
+        let look = self.cfg.options.styled(&look::now());
+        let (opacity, place) = (self.cfg.opacity.min(100) as f32 / 100.0, self.cfg.rect().visible(layout.h, layout.bottom));
+        let material = !cfg!(test) && self.under.ready(hwnd, &look, layout.px(8) as f32);
         paint::show(
             hwnd,
             &paint::Scene {
-                at: (self.cfg.x, self.cfg.y),
+                at: (place.x, place.y),
+                options: &self.cfg.options,
                 opacity,
                 material,
                 seen: self.motion.seen(),
@@ -252,6 +285,7 @@ impl App {
                 look: &look,
                 title: &self.cfg.title,
                 items: &self.items,
+                cells: &self.cells,
                 note: self.note.as_deref().or(empty),
                 hover: self.hover,
                 selected: self.selected,
@@ -278,7 +312,7 @@ impl App {
         let icon = self.layout(scale(hwnd)).icon();
         self.grouping.set(self.cfg.folder.is_none());
         let source = match &self.cfg.folder {
-            Some(f) => items::Source::Folder(f.clone()),
+            Some(f) => items::Source::Folder(f.clone(), self.cfg.options.recycle_bin),
             None => {
                 let files: Vec<PathBuf> = self.cfg.members.iter().map(|m| m.path.clone()).collect();
                 let mut watch = desktop::folders();
@@ -337,23 +371,13 @@ impl App {
     }
 }
 
-/// rustyfiles looks different now (or Windows, without it): all zones follow. They keep their columns, also with a larger text.
+/// Theme and DPI changes never override manually sized windows.
 fn follow_look() {
     let Some(new) = look::changed() else { return };
-    let cols: Vec<_> = windows().into_iter().map(|h| (h, with(h, |a| a.layout(scale(h)).cols()).unwrap_or(1))).collect();
-    let wider = new.percent != look::now().percent;
     look::set(new);
     lang::apply();
-    for (h, cols) in cols {
-        if wider {
-            with(h, |a| {
-                a.fit(h, cols);
-                a.save();
-            });
-            bring_into_view(h);
-        } else {
-            with(h, |a| a.draw(h));
-        }
+    for h in windows() {
+        with(h, |a| a.draw(h));
     }
 }
 
@@ -373,19 +397,25 @@ fn conceal_and_tell(hwnd: HWND) {
         let names = failed.iter().map(|p| items::name(p)).collect::<Vec<_>>().join(", ");
         let zone = hwnd.0 as isize;
         std::thread::spawn(move || {
-            let ask = if lang::romanian() { format!(
+            let ask = if lang::romanian() {
+                format!(
                 "{names}\n\nEste pe desktopul comun al tuturor utilizatorilor, iar Windows nu te lasă să o ascunzi de acolo fără acordul \
                  administratorului.\n\nCeri acordul acum? Se dă o singură dată și îți permite doar să schimbi atributele acestei \
                  scurtături (de exemplu „ascuns”). Cât timp e în zonă, scurtătura nu se vede pe desktop la niciun utilizator.\n\n\
                  Dacă alegi Nu, apare și în zonă, și pe desktop."
-            ) } else { format!(
+            )
+            } else {
+                format!(
                 "{names}\n\nIt is on the desktop all users share, and Windows does not let you hide it there without the consent of the \
                  administrator.\n\nAsk for it now? It is given once and only lets you change the attributes of this shortcut (such as \
                  \"hidden\"). While it is in a zone, no user sees the shortcut on the desktop.\n\n\
                  If you choose No, it shows in the zone and on the desktop."
-            ) };
+            )
+            };
             let ask = wide(ask);
-            let yes = unsafe { MessageBoxW(None, PCWSTR(ask.as_ptr()), w!("RustyGroups"), MB_YESNO | MB_ICONQUESTION | MB_SETFOREGROUND) == IDYES };
+            let yes = unsafe {
+                MessageBoxW(None, PCWSTR(ask.as_ptr()), w!("RustyGroups"), MB_YESNO | MB_ICONQUESTION | MB_SETFOREGROUND) == IDYES
+            };
             if !yes {
                 return;
             }
@@ -397,7 +427,10 @@ fn conceal_and_tell(hwnd: HWND) {
             } else {
                 fail(&format!(
                     "{names}\n\n{}",
-                    t("The consent was not given. It stays in the zone and on the desktop.", "Acordul nu a fost dat. Rămâne și în zonă, și pe desktop.")
+                    t(
+                        "The consent was not given. It stays in the zone and on the desktop.",
+                        "Acordul nu a fost dat. Rămâne și în zonă, și pe desktop."
+                    )
                 ));
             }
         });
@@ -419,11 +452,30 @@ fn cursor() -> POINT {
 fn hit(hwnd: HWND, p: POINT) -> Hit {
     with(hwnd, |a| {
         let h = a.layout(scale(hwnd)).hit(p.x, p.y);
-        if a.motion.open() < 1.0 { h.rolled() } else { h }
+        if let Hit::Item(cell) = h {
+            if a.cfg.options.custom_grid() {
+                return a.cells.iter().position(|p| *p == cell).map(Hit::Item).unwrap_or(Hit::Empty);
+            }
+        }
+        if a.motion.open() < 1.0 {
+            h.rolled()
+        } else {
+            h
+        }
     })
     .unwrap_or(Hit::Empty)
 }
 
+// External drops on a bin should never move files into the displayed folder.
+fn over_bin(hwnd: HWND, mut p: POINT) -> bool {
+    unsafe {
+        let _ = ScreenToClient(hwnd, &mut p);
+    }
+    if let Hit::Item(i) = hit(hwnd, p) {
+        return with(hwnd, |a| a.items.get(i).is_some_and(|item| desktop::is_bin(&item.path))).unwrap_or(false);
+    }
+    false
+}
 fn under_pointer(hwnd: HWND) -> bool {
     unsafe { WindowFromPoint(cursor()) == hwnd }
 }
@@ -431,7 +483,8 @@ fn under_pointer(hwnd: HWND) -> bool {
 /// Asks for a WM_MOUSELEAVE.
 fn track(hwnd: HWND) {
     unsafe {
-        let mut t = TRACKMOUSEEVENT { cbSize: std::mem::size_of::<TRACKMOUSEEVENT>() as u32, dwFlags: TME_LEAVE, hwndTrack: hwnd, dwHoverTime: 0 };
+        let mut t =
+            TRACKMOUSEEVENT { cbSize: std::mem::size_of::<TRACKMOUSEEVENT>() as u32, dwFlags: TME_LEAVE, hwndTrack: hwnd, dwHoverTime: 0 };
         let _ = TrackMouseEvent(&mut t);
     }
 }
@@ -445,9 +498,29 @@ fn rename(hwnd: HWND) {
     let text = wide(title);
     unsafe {
         let style = WS_POPUP | WS_BORDER | WINDOW_STYLE(ES_AUTOHSCROLL as u32);
-        let (x, y, w, h) = (r.x + px(8), r.y + px(4), (r.w - px(16)).max(px(160)), l.title_h() - px(8));
-        let Ok(e) = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_TOPMOST, w!("EDIT"), PCWSTR(text.as_ptr()), style, x, y, w, h, None, None, None, None) else { return };
-        let font = CreateFontW(-l.with_text(0, 13), 0, 0, 0, FW_SEMIBOLD.0 as i32, 0, 0, 0, DEFAULT_CHARSET.0 as u32, 0, 0, CLEARTYPE_QUALITY.0 as u32, 0, PCWSTR(face.as_ptr()));
+        let (x, y, w, h) =
+            (r.x + px(8), r.y + if l.bottom { r.h - l.title_h() } else { 0 } + px(4), (r.w - px(16)).max(px(160)), l.title_h() - px(8));
+        let Ok(e) =
+            CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_TOPMOST, w!("EDIT"), PCWSTR(text.as_ptr()), style, x, y, w, h, None, None, None, None)
+        else {
+            return;
+        };
+        let font = CreateFontW(
+            -l.with_text(0, 13),
+            0,
+            0,
+            0,
+            FW_SEMIBOLD.0 as i32,
+            0,
+            0,
+            0,
+            DEFAULT_CHARSET.0 as u32,
+            0,
+            0,
+            CLEARTYPE_QUALITY.0 as u32,
+            0,
+            PCWSTR(face.as_ptr()),
+        );
         SendMessageW(e, WM_SETFONT, WPARAM(font.0 as usize), LPARAM(1));
         SendMessageW(e, EM_LIMITTEXT, WPARAM(60), LPARAM(0));
         let _ = SetWindowSubclass(e, Some(edit_proc), 1, hwnd.0 as usize);
@@ -514,7 +587,13 @@ fn area(r: Rect) -> Rect {
 
 /// Opens an item; a folder goes straight to rustyfiles when it is installed.
 fn open(path: &Path, is_dir: bool) {
-    if is_dir {
+    if desktop::is_bin(path) {
+        unsafe {
+            ShellExecuteW(None, PCWSTR::null(), w!("explorer.exe"), w!("shell:RecycleBinFolder"), PCWSTR::null(), SW_SHOWNORMAL);
+        }
+        return;
+    }
+    if is_dir && !desktop::is_system(path) {
         let exe = std::env::var_os("LOCALAPPDATA").map(|l| PathBuf::from(l).join(r"rustyfiles\current\rustyfiles.exe"));
         if let Some(exe) = exe.filter(|e| e.is_file()) {
             if std::process::Command::new(exe).arg(path).spawn().is_ok() {
@@ -588,13 +667,16 @@ fn menu(hwnd: HWND, at: POINT) {
             entry(m, kind, s.0 as usize, t("A&dd from the desktop", "A&daugă de pe desktop"));
             let _ = AppendMenuW(m, MF_SEPARATOR, 0, None);
         }
+        if let Some(zone) = with(hwnd, |a| a.cfg.clone()) {
+            settings::append(m, &zone);
+        }
         entry(m, MF_STRING, MENU_NAME, t("&Rename…", "&Redenumește…"));
         for p in [0, 20, 40, 60, 80, 100] {
             let t = wide(format!("&{p}%"));
             let _ = AppendMenuW(o, mark(p == opacity), MENU_OPACITY + p, PCWSTR(t.as_ptr()));
         }
         entry(m, MF_POPUP, o.0 as usize, t("&Opacity", "&Opacitate"));
-        entry(m, mark(rolled), MENU_ROLL, t("Roll &up to the title", "&Strânge la titlu"));
+        entry(m, mark(rolled), MENU_ROLL, t("Collapse to title bar", "Strânge la titlu"));
         let _ = AppendMenuW(m, MF_SEPARATOR, 0, None);
         entry(m, MF_STRING, MENU_OPEN, t("Open the folder", "Deschide folderul"));
         entry(m, MF_STRING, MENU_CHOOSE, t("Show a folder…", "Arată un folder…"));
@@ -609,7 +691,9 @@ fn menu(hwnd: HWND, at: POINT) {
         let last = if windows().len() < 2 { MF_GRAYED } else { MF_STRING };
         entry(m, last, MENU_DELETE, t("D&elete the zone", "Ș&terge zona"));
         let _ = AppendMenuW(m, MF_SEPARATOR, 0, None);
-        entry(m, mark(autostart::is_on()), MENU_START, t("Start with &Windows", "Pornește odată cu &Windows"));
+        if std::env::var_os("RUSTYGROUPS_CONFIG_DIR").is_none() {
+            entry(m, mark(autostart::is_on()), MENU_START, t("Start with &Windows", "Pornește odată cu &Windows"));
+        }
         if let Ok(l) = CreatePopupMenu() {
             let now = lang::choice();
             entry(l, mark(now.is_none()), MENU_AUTO, t("&Automatic", "&Automat"));
@@ -626,6 +710,9 @@ fn menu(hwnd: HWND, at: POINT) {
         r.0 as usize
     };
     with(hwnd, |a| a.menu = false);
+    if settings::handle(hwnd, chosen) {
+        return;
+    }
     match chosen {
         MENU_NAME => rename(hwnd),
         MENU_ROLL => roll(hwnd),
@@ -649,6 +736,9 @@ fn menu(hwnd: HWND, at: POINT) {
                     a.cfg.title = f.file_name().map_or_else(|| f.to_string_lossy().into_owned(), |n| n.to_string_lossy().into_owned());
                     reveal(&mut a.cfg);
                     a.cfg.folder = Some(f);
+                    a.cfg.options.positions.clear();
+                    a.cfg.options.order.clear();
+                    a.cfg.options.sort = options::Sort::Name;
                     a.scroll = 0;
                     a.selected = None;
                     a.save();
@@ -783,7 +873,15 @@ fn slot(hwnd: HWND) -> usize {
     unsafe {
         let _ = ScreenToClient(hwnd, &mut p);
     }
-    with(hwnd, |a| a.layout(scale(hwnd)).slot(p.x, p.y).0).unwrap_or(usize::MAX)
+    with(hwnd, |a| {
+        let l = a.layout(scale(hwnd));
+        if a.cfg.options.custom_grid() {
+            l.grid_at(p.x, p.y)
+        } else {
+            l.slot(p.x, p.y).0
+        }
+    })
+    .unwrap_or(usize::MAX)
 }
 
 /// Groups `paths` in the zone, at place `at`.
@@ -810,28 +908,36 @@ fn mouse_move(hwnd: HWND, p: POINT) {
     let now = cursor();
     let far = |from: POINT| (now.x - from.x).abs() > 4 || (now.y - from.y).abs() > 4;
     let s = scale(hwnd);
+    if with(hwnd, |a| {
+        if let Some(Press::Scroll { grab }) = a.press {
+            a.scroll = a.layout(s).scroll_to(p.y, grab);
+            a.draw(hwnd);
+            true
+        } else {
+            false
+        }
+    }) == Some(true)
+    {
+        return;
+    }
     let reach = (12.0 * s) as i32;
     let others: Vec<Rect> = ZONES.with(|z| {
         let z = z.borrow();
-        z.iter().filter(|a| a.hwnd != hwnd.0 as isize).map(|a| Rect { h: a.rest(scale(HWND(a.hwnd as *mut _))), ..a.cfg.rect() }).collect()
+        z.iter()
+            .filter(|a| a.hwnd != hwnd.0 as isize)
+            .map(|a| a.cfg.rect().visible(a.rest(scale(HWND(a.hwnd as *mut _))), a.cfg.options.bottom))
+            .collect()
     });
     let moved = with(hwnd, |a| match a.press {
         Some(Press::Move { from, start }) => {
             // from where the pointer is, not from where the zone stuck: a further pull frees it
             let r = Rect { x: start.x + now.x - from.x, y: start.y + now.y - from.y, ..start };
-            Some(geom::stick(r, a.rest(s), area(r), &others, reach))
+            let short = r.visible(a.rest(s), a.cfg.options.bottom);
+            let snap = geom::stick(short, short.h, area(r), &others, reach);
+            Some(Rect { x: snap.x, y: r.y + snap.y - short.y, ..r })
         }
         Some(Press::Size { from, start, edges }) => {
-            let l = a.layout(s);
-            let mut r = geom::resize(start, edges, now.x - from.x, now.y - from.y, l.width(1), (geom::MIN_H as f32 * s) as i32);
-            if edges.left || edges.right {
-                // from column to column
-                let w = l.snap(r.w);
-                if edges.left {
-                    r.x += r.w - w;
-                }
-                r.w = w;
-            }
+            let r = geom::resize(start, edges, now.x - from.x, now.y - from.y, (88.0 * s) as i32, (geom::MIN_H as f32 * s) as i32);
             Some(geom::stick_edge(r, edges, area(r), &others, reach, (geom::MIN_H as f32 * s) as i32))
         }
         _ => None,
@@ -846,7 +952,8 @@ fn mouse_move(hwnd: HWND, p: POINT) {
             }
         });
         unsafe {
-            let _ = SetWindowPos(hwnd, None, r.x, r.y, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+            let shown = with(hwnd, |a| a.visible(s)).unwrap_or(r);
+            let _ = SetWindowPos(hwnd, None, shown.x, shown.y, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
         }
         return;
     }
@@ -878,6 +985,23 @@ fn mouse_move(hwnd: HWND, p: POINT) {
             Ok(transfer::Release::Here) => {
                 let at = slot(hwnd);
                 with(hwnd, |a| {
+                    if a.cfg.options.custom_grid() {
+                        let cols = a.layout(scale(hwnd)).cols() as usize;
+                        a.cfg.options.move_cell(&a.items, cols, &path, at);
+                        a.selected = None;
+                        a.hover = None;
+                        a.save();
+                        a.draw(hwnd);
+                        return;
+                    }
+                    if a.cfg.folder.is_some() {
+                        a.cfg.options.reorder(&mut a.items, &path, at);
+                        a.selected = None;
+                        a.hover = None;
+                        a.save();
+                        a.draw(hwnd);
+                        return;
+                    }
                     let before = a.cfg.members.clone();
                     a.arrange(&[path], at);
                     if a.cfg.members != before {
@@ -978,10 +1102,7 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
                 if let Some(size) = desktop::icon_size() {
                     with(hwnd, |a| {
                         if a.icon != size {
-                            let cols = a.layout(scale(hwnd)).cols();
                             a.icon = size;
-                            a.fit(hwnd, cols);
-                            a.save();
                             a.watch(hwnd);
                         }
                     });
@@ -1003,7 +1124,7 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
             let p = &*(lp.0 as *const WINDOWPOS);
             if p.flags.0 & (SWP_NOMOVE.0 | SWP_NOZORDER.0) != SWP_NOMOVE.0 | SWP_NOZORDER.0 && !zorder::MOVING.load(Ordering::Relaxed) {
                 with(hwnd, |a| {
-                    a.under.tuck(hwnd, a.cfg.rect());
+                    a.under.tuck(hwnd, a.visible(scale(hwnd)));
                     a.stir(hwnd);
                 });
             }
@@ -1014,14 +1135,22 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
         WM_LIST => {
             with(hwnd, |a| {
                 a.conceal();
-                let list = a.shared.lock().unwrap().clone();
+                let mut list = a.shared.lock().unwrap().clone();
+                if let Ok(ref mut items) = list {
+                    if a.cfg.folder.is_some() {
+                        a.cfg.options.sort_items(items);
+                    }
+                }
                 // the same items read again: an item that is just being taken hold of stays held
                 let same = list.as_ref().is_ok_and(|v| v.iter().map(|i| &i.path).eq(a.items.iter().map(|i| &i.path)));
                 (a.items, a.note) = match list {
                     Ok(v) => (v, None),
                     Err(e) => {
                         let f = a.cfg.folder.clone().unwrap_or_default();
-                        (Vec::new(), Some(format!("{}\n{}\n{e}", t("The folder cannot be read:", "Folderul nu poate fi citit:"), f.display())))
+                        (
+                            Vec::new(),
+                            Some(format!("{}\n{}\n{e}", t("The folder cannot be read:", "Folderul nu poate fi citit:"), f.display())),
+                        )
                     }
                 };
                 if !same {
@@ -1038,7 +1167,15 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
             let _ = ScreenToClient(hwnd, &mut p);
             with(hwnd, |a| {
                 let on = wp.0 != 0;
-                let mark = (on && a.grouping.get() && !a.items.is_empty()).then(|| a.layout(scale(hwnd)).slot(p.x, p.y).1);
+                let mark = (on && (a.grouping.get() || transfer::local_drag(hwnd)) && !a.items.is_empty()).then(|| {
+                    let l = a.layout(scale(hwnd));
+                    if a.cfg.options.custom_grid() {
+                        let c = l.cell(l.grid_at(p.x, p.y));
+                        Rect { y: c.y + c.h - 3, h: 3, ..c }
+                    } else {
+                        l.slot(p.x, p.y).1
+                    }
+                });
                 // (this comes many times a second while something is dragged)
                 if (a.drop, a.mark) != (on, mark) {
                     (a.drop, a.mark) = (on, mark);
@@ -1078,8 +1215,6 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
         }
         WM_DPICHANGED => {
             with(hwnd, |a| {
-                let cols = a.layout(scale(hwnd)).cols();
-                a.fit(hwnd, cols);
                 a.watch(hwnd);
                 a.draw(hwnd);
             });
@@ -1106,10 +1241,32 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
             with(hwnd, |a| {
                 let start = a.cfg.rect();
                 a.press = match h {
-                    Hit::Edge(edges) => Some(Press::Size { from, start, edges }),
-                    Hit::Title => Some(Press::Move { from, start }),
+                    Hit::Edge(edges) if !a.cfg.options.locked => Some(Press::Size { from, start, edges }),
+                    Hit::Title if !a.cfg.options.locked => Some(Press::Move { from, start }),
                     Hit::Item(index) => Some(Press::Item { from, index }),
-                    Hit::Empty => None,
+                    Hit::Column(i) => {
+                        if a.cfg.folder.is_some() {
+                            let o = &mut a.cfg.options;
+                            let sort = [options::Sort::Name, options::Sort::Size, options::Sort::Modified][i];
+                            o.descending = o.sort == sort && !o.descending;
+                            o.sort = sort;
+                            o.sort_items(&mut a.items);
+                            a.scroll = 0;
+                            a.hover = None;
+                            a.save();
+                        }
+                        None
+                    }
+                    Hit::Scroll => {
+                        let l = a.layout(scale(hwnd));
+                        let pt = point(lp);
+                        l.thumb().map(|t| {
+                            let grab = if pt.y >= t.y && pt.y < t.y + t.h { pt.y - t.y } else { t.h / 2 };
+                            a.scroll = l.scroll_to(pt.y, grab);
+                            Press::Scroll { grab }
+                        })
+                    }
+                    Hit::Title | Hit::Edge(_) | Hit::Empty => None,
                 };
                 a.selected = if let Hit::Item(i) = h { Some(i) } else { None };
                 a.draw(hwnd);
@@ -1196,8 +1353,12 @@ fn bring_into_view(hwnd: HWND) {
         a.cfg.set_rect(r);
         a.draw(hwnd);
     });
+    if cfg!(test) {
+        return;
+    }
     unsafe {
-        let _ = SetWindowPos(hwnd, None, r.x, r.y, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_SHOWWINDOW);
+        let shown = with(hwnd, |a| a.visible(scale(hwnd))).unwrap_or(r);
+        let _ = SetWindowPos(hwnd, None, shown.x, shown.y, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_SHOWWINDOW);
     }
     settle(hwnd);
 }
@@ -1206,7 +1367,7 @@ fn bring_into_view(hwnd: HWND) {
 fn settle(hwnd: HWND) {
     let moved = zorder::settle(hwnd);
     with(hwnd, |a| {
-        a.under.tuck(hwnd, a.cfg.rect());
+        a.under.tuck(hwnd, a.visible(scale(hwnd)));
         if moved {
             a.stir(hwnd);
         }
@@ -1236,7 +1397,8 @@ fn create(cfg: Zone) -> Result<HWND, String> {
         let module = GetModuleHandleW(None).map_err(err)?;
         let r = cfg.rect();
         let ex = WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE;
-        let hwnd = CreateWindowExW(ex, names().0, w!("RustyGroups"), WS_POPUP, r.x, r.y, r.w, r.h, None, None, module, None).map_err(err)?;
+        let hwnd =
+            CreateWindowExW(ex, names().0, w!("RustyGroups"), WS_POPUP, r.x, r.y, r.w, r.h, None, None, module, None).map_err(err)?;
         let _ = SetPropW(hwnd, zorder::MARK, HANDLE(1 as *mut _));
         let key = hwnd.0 as isize;
         let grouping = Rc::new(Cell::new(cfg.folder.is_none()));
@@ -1255,6 +1417,7 @@ fn create(cfg: Zone) -> Result<HWND, String> {
             shared: Arc::new(Mutex::new(Ok(Vec::new()))),
             stop: Arc::new(AtomicBool::new(false)),
             items: Vec::new(),
+            cells: Vec::new(),
             note: None,
             hover: None,
             selected: None,
@@ -1274,10 +1437,7 @@ fn create(cfg: Zone) -> Result<HWND, String> {
             edit: None,
         };
         ZONES.with(|z| z.borrow_mut().push(app));
-        with(hwnd, |a| {
-            let cols = a.layout(scale(hwnd)).cols();
-            a.fit(hwnd, cols);
-        });
+
         bring_into_view(hwnd);
         with(hwnd, |a| {
             a.save();
@@ -1288,7 +1448,8 @@ fn create(cfg: Zone) -> Result<HWND, String> {
         SetTimer(hwnd, TIMER_SLOW, 3000, None);
         SetTimer(hwnd, TIMER_LOOK, 1000, None);
         SetTimer(hwnd, TIMER_FRESH, 60_000, None);
-        let target: IDropTarget = transfer::Target { hwnd, over: WM_OVER, dropped: WM_DROPPED, usable: Default::default(), grouping }.into();
+        let target: IDropTarget =
+            transfer::Target { hwnd, over: WM_OVER, dropped: WM_DROPPED, usable: Default::default(), grouping }.into();
         RegisterDragDrop(hwnd, &target).map_err(err)?;
         Ok(hwnd)
     }
@@ -1304,7 +1465,10 @@ fn fail(s: &str) {
 fn main() {
     if let Err(e) = run() {
         log(&e);
-        fail(&e);
+        if !std::env::args().any(|a| a == "--import-portals") {
+            fail(&e);
+        }
+        std::process::exit(1);
     }
 }
 
@@ -1323,6 +1487,9 @@ fn run() -> Result<(), String> {
         let _mutex = CreateMutexW(None, false, mutex_name).map_err(err)?;
         let running = GetLastError() == ERROR_ALREADY_EXISTS;
         if running || leave {
+            if running && std::env::args().any(|a| a == "--import-portals") {
+                return Err("Use Layouts > Import from Portals in the running copy.".into());
+            }
             if let Ok(h) = FindWindowW(class_name, None) {
                 let _ = PostMessageW(h, if leave { WM_CLOSE } else { WM_AGAIN }, WPARAM(0), LPARAM(0));
                 // the caller may delete our folder next: end only when the zone has
@@ -1345,30 +1512,56 @@ fn run() -> Result<(), String> {
         }
 
         let dir = config::dir().ok_or("APPDATA is not set")?;
+        if std::env::args().any(|a| a == "--import-portals") {
+            let zones = layouts::portals(&layouts::source()?)?;
+            if dir.join("config.json").exists() {
+                layouts::backup(&dir, &config::load(&dir)?)?;
+            }
+            config::save(&dir, &zones.iter().collect::<Vec<_>>()).map_err(|e| e.to_string())?;
+            return Ok(());
+        }
         let zones = config::load(&dir)?;
         lang::apply();
         // all of them, before the first window saves: a start that is broken off loses none
-        STORE.with(|s| *s.borrow_mut() = Store { dir, zones: zones.iter().map(|z| (0, z.clone())).collect() });
+        STORE.with(|s| *s.borrow_mut() = Store { dir: dir.clone(), zones: zones.iter().map(|z| (0, z.clone())).collect() });
         let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
         autostart::follow();
         OleInitialize(None).map_err(err)?;
         paint::start();
 
         let module = GetModuleHandleW(None).map_err(err)?;
-        let class = WNDCLASSW { style: CS_DBLCLKS, lpfnWndProc: Some(proc), hInstance: module.into(), lpszClassName: class_name, ..Default::default() };
+        let class = WNDCLASSW {
+            style: CS_DBLCLKS,
+            lpfnWndProc: Some(proc),
+            hInstance: module.into(),
+            lpszClassName: class_name,
+            ..Default::default()
+        };
         RegisterClassW(&class);
         material::register();
         for z in zones {
             create(z)?;
         }
-        for (a, b) in [(EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND), (EVENT_SYSTEM_MINIMIZESTART, EVENT_SYSTEM_MINIMIZEEND), (EVENT_SYSTEM_MOVESIZEEND, EVENT_SYSTEM_MOVESIZEEND)] {
+        for (a, b) in [
+            (EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND),
+            (EVENT_SYSTEM_MINIMIZESTART, EVENT_SYSTEM_MINIMIZEEND),
+            (EVENT_SYSTEM_MOVESIZEEND, EVENT_SYSTEM_MOVESIZEEND),
+        ] {
             SetWinEventHook(a, b, None, Some(on_event), 0, 0, WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS);
         }
 
-        let mut m = MSG::default();
-        while GetMessageW(&mut m, None, 0, 0).0 > 0 {
-            let _ = TranslateMessage(&m);
-            DispatchMessageW(&m);
+        loop {
+            let mut m = MSG::default();
+            while GetMessageW(&mut m, None, 0, 0).0 > 0 {
+                let _ = TranslateMessage(&m);
+                DispatchMessageW(&m);
+            }
+            let Some(replacement) = RELOAD.with(|v| v.borrow_mut().take()) else { break };
+            config::save(&dir, &replacement.iter().collect::<Vec<_>>()).map_err(|e| e.to_string())?;
+            STORE.with(|s| s.borrow_mut().zones = replacement.iter().map(|z| (0, z.clone())).collect());
+            for z in replacement {
+                create(z)?;
+            }
         }
         OleUninitialize();
     }

@@ -10,15 +10,19 @@ rustyfiles (sau de Explorer) și sub toate celelalte ferestre, inclusiv după Wi
 
 ## Folosire
 
-- **Mutare:** trage de titlu. Aproape de marginea ecranului sau de altă zonă, zona se lipește de ea; tragi mai departe și se dezlipește. **Redimensionare:** trage de margini. Lățimea se oprește la un număr întreg de coloane, minimum una.
+- **Mutare:** trage de titlu. Aproape de marginea ecranului sau de altă zonă, zona se lipește de ea; tragi mai departe și se dezlipește. **Redimensionare:** trage de margini. În **Window settings** poți bloca poziția și dimensiunea zonei.
+- **Titlu:** alege marginea de sus sau de jos. La dublu clic, zona se strânge spre marginea aleasă.
+- **Vizualizare:** alege pictograme, listă sau detalii din **View**. Într-un folder, clic pe antetul unei coloane pentru sortare.
 - **Ordine:** trage iconița în alt loc din zonă; o linie albastră arată unde ajunge. La fel când vine de pe desktop sau din altă zonă.
-  O zonă care arată un folder rămâne în ordine alfabetică.
+  Într-un folder poți alege sortarea automată din **Sort by**. Pentru poziții fixe și spații libere, activează **Custom icon positions (keep gaps)**.
+- **Coșul de reciclare într-un folder:** activează **Show Recycle Bin**. Pictograma se actualizează automat și rămâne și pe desktop. Dublu clic pentru deschidere.
+- **Layouts:** salvează sau restaurează configurația zonelor ori importă setările din Portals. Fiecare filă devine o zonă separată.
 - **Adăugare:** trage iconițe de pe desktop în zonă. Fișierele **rămân în folderul Desktop**; zona doar le ascunde de pe desktop
   (atributele „ascuns” și „sistem”), ca să nu apară de două ori.
 - **This PC, Coșul de reciclare și scurtăturile tuturor utilizatorilor:** clic dreapta › Adaugă de pe desktop. (rustyfiles nu le lasă
   trase în afara desktopului.) Cele de sistem se ascund prin setarea Windows „Desktop icon settings”; cele din
   `C:\Users\Public\Desktop` cer o dată acordul administratorului, care dă contului tău doar dreptul de a le schimba atributele.
-- **Mărimea iconițelor** este cea de pe desktop și se schimbă odată cu ea.
+- **Aspectul zonei:** din **Window settings** poți alege mărimea iconițelor, spațierea, fontul, culorile și opacitatea.
 - **Scoatere:** trage iconița înapoi pe desktop, sau clic dreapta › Scoate din zonă. Un fișier tras în alt program sau folder iese și
   el din zonă.
 - **Deschidere:** dublu clic. Folderele se deschid în rustyfiles.

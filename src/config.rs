@@ -18,6 +18,8 @@ pub struct Member {
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Zone {
+    #[serde(default)]
+    pub options: crate::options::Options,
     pub title: String,
     /// A folder to show instead of the grouped files.
     #[serde(default)]
@@ -61,7 +63,19 @@ fn opacity() -> u8 {
 }
 
 fn first() -> Zone {
-    Zone { title: new_title(&[]), folder: None, members: Vec::new(), opacity: opacity(), rolled: false, autohide: false, x: 1100, y: 120, w: 380, h: 300 }
+    Zone {
+        options: Default::default(),
+        title: new_title(&[]),
+        folder: None,
+        members: Vec::new(),
+        opacity: opacity(),
+        rolled: false,
+        autohide: false,
+        x: 1100,
+        y: 120,
+        w: 380,
+        h: 300,
+    }
 }
 
 pub fn same(a: &Path, b: &Path) -> bool {
@@ -113,6 +127,7 @@ pub fn load(dir: &Path) -> Result<Vec<Zone>, String> {
     match std::fs::read(dir.join("config.json")) {
         Ok(b) => {
             let f: File = serde_json::from_slice(&b).map_err(|e| format!("config.json: {e}"))?;
+            crate::layouts::validate(&f.zones)?;
             lang::choose(f.language.as_deref());
             lang::apply();
             Ok(if f.zones.is_empty() { vec![first()] } else { f.zones })
@@ -152,7 +167,19 @@ mod tests {
     fn a_saved_zone_comes_back_and_a_broken_file_is_not_replaced() {
         let d = std::env::temp_dir().join(format!("rustygroups-test-{}", std::process::id()));
         let members = vec![Member { path: r"C:\d\Joc.lnk".into(), ours: true, system: false }];
-        let c = Zone { title: "Școală".into(), folder: Some(r"C:\x\y".into()), members, opacity: 20, rolled: true, autohide: true, x: -20, y: 5, w: 300, h: 200 };
+        let c = Zone {
+            options: Default::default(),
+            title: "Școală".into(),
+            folder: Some(r"C:\x\y".into()),
+            members,
+            opacity: 20,
+            rolled: true,
+            autohide: true,
+            x: -20,
+            y: 5,
+            w: 300,
+            h: 200,
+        };
         let other = Zone { title: "B".into(), folder: None, ..c.clone() };
         save(&d, &[&c]).unwrap();
         save(&d, &[&c, &other]).unwrap();
@@ -210,11 +237,8 @@ mod tests {
             ],
             zone,
         );
-        let want: Vec<PathBuf> = vec![
-            r"C:\Users\me\Desktop\a.txt".into(),
-            r"C:\Users\me\files\Zone 1\sub\c.txt".into(),
-            r"C:\Users\me\files\Zone 10".into(),
-        ];
+        let want: Vec<PathBuf> =
+            vec![r"C:\Users\me\Desktop\a.txt".into(), r"C:\Users\me\files\Zone 1\sub\c.txt".into(), r"C:\Users\me\files\Zone 10".into()];
         assert_eq!(got, want);
     }
 }

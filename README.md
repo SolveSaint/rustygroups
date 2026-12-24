@@ -17,20 +17,27 @@ In rustyfiles' look, here HyperGlass in its dark theme and Acrylic in its light 
 ## Use
 
 - **Move:** drag the title. Near an edge of the screen or another zone it sticks; drag further and it comes free.
-  **Size:** drag the edges. The width stops at whole columns, one at least.
+  **Size:** drag the edges freely. Right-click › Window settings › Lock position and size to keep a zone in place.
+- **Title bar:** choose Top or Bottom in Window settings. Double-click the title to collapse toward that edge.
+- **View:** choose Icons, List or Details. In a folder, click a column heading to sort by name, size or date modified.
+- **Appearance:** each zone can override icon size, spacing, font, colors and opacity in Window settings.
 - **Add:** drag icons from the desktop into the zone. The files **stay in the Desktop folder**; the zone only hides them on the desktop
   (the attributes "hidden" and "system"), so they do not show twice.
 - **This PC, the Recycle Bin and the shortcuts of all users:** right click › Add from the desktop. (rustyfiles does not let them be
   dragged off its desktop.) System icons are hidden with Windows' own "Desktop icon settings". Shortcuts in `C:\Users\Public\Desktop`
   need the administrator's consent once, which gives your account only the right to change their attributes.
-- **Order:** drag an icon to another place in the zone; a blue line shows where it goes. A zone that shows a folder is in
-  alphabetical order.
+- **Order:** drag an icon within the zone to change its order. In a folder, choose Sort by for automatic sorting.
+  For fixed grid positions, enable **Custom icon positions (keep gaps)** and drag icons to individual cells.
+- **Recycle Bin in a folder:** enable **Show Recycle Bin** in Window settings. Double-click to open it. The icon updates
+  when the bin fills or empties. This leaves the desktop icon in place. External drops on the bin are ignored.
+- **Layouts:** back up or restore zones, or import local Portals settings. Import reads Portals files without changing them.
+  Each tab becomes a separate zone. Backups store settings and paths, so keep them private.
 - **Take out:** drag the icon back to the desktop, or right click › Remove from zone.
 - **Open:** double click. Folders open in rustyfiles.
 - **More zones:** right click › New zone. Icons can be dragged from one zone to another. Deleting a zone shows its files on the desktop
   again; the last zone cannot be deleted.
 - **Rename, Opacity:** right click. Opacity changes the background only.
-- **Roll up to the title:** double click the title. A rolled up zone opens while the pointer is on it.
+- **Collapsed zones** open temporarily while the pointer is over them.
 - **Hide until the pointer is over it:** only a faint outline stays. If you forgot where a zone is, start the program again: it shows for
   a few seconds.
 - **Show a folder…:** the zone shows a folder instead; what you drop on it then is **moved** into that folder (copied with Ctrl).

@@ -17,7 +17,7 @@ use windows::Win32::System::Threading::{GetExitCodeProcess, WaitForSingleObject,
 use windows::Win32::UI::Shell::*;
 use windows::Win32::UI::WindowsAndMessaging::SW_HIDE;
 
-const BIN: &str = "::{645FF040-5081-101B-9F08-00AA002F954E}";
+pub const BIN: &str = "::{645FF040-5081-101B-9F08-00AA002F954E}";
 /// This PC, the user's files, Network, the Recycle Bin, Control Panel.
 const SYSTEM: [&str; 5] = [
     "::{20D04FE0-3AEA-1069-A2D8-08002B30309D}",
@@ -58,17 +58,6 @@ pub fn is_system(path: &Path) -> bool {
 
 pub fn is_bin(path: &Path) -> bool {
     path.to_string_lossy().eq_ignore_ascii_case(BIN)
-}
-
-/// Where the drives keep what was deleted. The other users' folders are in the list too, but cannot be opened.
-pub fn bin_folders() -> Vec<PathBuf> {
-    (b'A'..=b'Z')
-        .map(|c| format!("{}:\\", c as char))
-        // (3: a fixed drive; asking a sleeping network drive could take long)
-        .filter(|d| unsafe { GetDriveTypeW(&HSTRING::from(d.as_str())) } == 3)
-        .filter_map(|d| std::fs::read_dir(format!("{d}$Recycle.Bin")).ok())
-        .flat_map(|d| d.flatten().map(|e| e.path()))
-        .collect()
 }
 
 /// What is on the desktop now but cannot be dragged from the desktop of rustyfiles: the system icons and the shared shortcuts.

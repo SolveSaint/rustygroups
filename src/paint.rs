@@ -3,6 +3,7 @@
 use crate::geom::{Layout, Rect};
 use crate::items::{wide, Item, Picture};
 use crate::look::{Ink, Look};
+use crate::options::{Options, View};
 use windows::core::{w, PCWSTR};
 use windows::Win32::Foundation::{COLORREF, HWND, POINT, SIZE};
 use windows::Win32::Graphics::Gdi::*;
@@ -12,6 +13,7 @@ use windows::Win32::UI::WindowsAndMessaging::{UpdateLayeredWindow, ULW_ALPHA};
 pub struct Scene<'a> {
     /// Where the window goes, together with its new picture, so a resize from the left or the top does not jump.
     pub at: (i32, i32),
+    pub options: &'a Options,
     /// The background, 0..=1.
     pub opacity: f32,
     /// Windows' material is under it (`material.rs`).
@@ -24,6 +26,7 @@ pub struct Scene<'a> {
     pub look: &'a Look,
     pub title: &'a str,
     pub items: &'a [Item],
+    pub cells: &'a [usize],
     pub note: Option<&'a str>,
     pub hover: Option<usize>,
     pub selected: Option<usize>,
@@ -101,6 +104,19 @@ pub fn start() {
 
 /// Text with a soft copy of the opposite brightness under it, readable on any wallpaper.
 unsafe fn text(g: *mut GpGraphics, look: &Look, s: &str, r: Rect, size: f32, bold: bool, centre: bool, lines: bool, k: f32) {
+    text_aligned(g, look, s, r, size, bold, if centre { StringAlignmentCenter } else { StringAlignmentNear }, lines, k);
+}
+unsafe fn text_aligned(
+    g: *mut GpGraphics,
+    look: &Look,
+    s: &str,
+    r: Rect,
+    size: f32,
+    bold: bool,
+    align: StringAlignment,
+    lines: bool,
+    k: f32,
+) {
     let s: Vec<u16> = s.encode_utf16().collect();
     let (mut family, mut font, mut fmt) = (std::ptr::null_mut(), std::ptr::null_mut(), std::ptr::null_mut());
     let name = wide(&look.font);
@@ -110,7 +126,7 @@ unsafe fn text(g: *mut GpGraphics, look: &Look, s: &str, r: Rect, size: f32, bol
     }
     GdipCreateFont(family, size, if bold { 1 } else { 0 }, UnitPixel, &mut font);
     GdipCreateStringFormat(if lines { 0 } else { StringFormatFlagsNoWrap.0 }, 0, &mut fmt);
-    GdipSetStringFormatAlign(fmt, if centre { StringAlignmentCenter } else { StringAlignmentNear });
+    GdipSetStringFormatAlign(fmt, align);
     GdipSetStringFormatLineAlign(fmt, if lines { StringAlignmentNear } else { StringAlignmentCenter });
     GdipSetStringFormatTrimming(fmt, StringTrimmingEllipsisCharacter);
     for (rgb, alpha, d) in [(look.shadow(), 160.0, 1.0f32), (look.text.rgb, 255.0 * look.text.alpha, 0.0)] {
@@ -157,18 +173,29 @@ fn shapes(c: &mut Canvas, s: &Scene) {
         (s.look.window.rgb, (s.opacity * if s.material { s.look.window.alpha } else { 1.0 }).max(LEAST))
     };
     c.round(inner, radius - line as f32, fill, between(TRACE_FILL, alpha), 0);
+    if let Some(rgb) = s.options.header {
+        let r = Rect { x: line, y: l.title_y() + line, w: inner.w, h: l.title_h() - 2 * line };
+        c.round(r, (radius - line as f32).max(1.), rgb, s.seen * s.opacity, 0);
+    }
     if content == 0.0 {
         return;
     }
     for x in inner.x + l.px(10)..inner.x + inner.w - l.px(10) {
-        let i = ((l.title_h() - 1) * c.w + x) as usize;
+        let i = ((if l.bottom { l.end() } else { l.title_h() - 1 }) * c.w + x) as usize;
         if x >= 0 && x < c.w && i < c.px.len() {
             c.px[i] = over(c.px[i], tint(s.look.divider.rgb, seen(s.look.divider, 0.14) * content));
         }
     }
+    if l.header_h() > 0 {
+        for col in l.details() {
+            c.round(col, 0., s.options.header.unwrap_or(s.look.window.rgb), content, l.body());
+            c.round(Rect { x: col.x + col.w - 1, w: 1, ..col }, 0., s.look.text.rgb, content * 0.25, l.body());
+        }
+    }
+    c.h = l.end();
     for (i, item) in s.items.iter().enumerate() {
-        let cell = l.cell(i);
-        if cell.y + cell.h <= l.title_h() || cell.y >= l.h {
+        let cell = l.cell(s.cells.get(i).copied().unwrap_or(i));
+        if cell.y + cell.h <= l.top() || cell.y >= l.end() {
             continue;
         }
         let shade = if s.selected == Some(i) {
@@ -181,14 +208,22 @@ fn shapes(c: &mut Canvas, s: &Scene) {
         if let Some((rgb, alpha)) = shade {
             let m = l.px(2);
             let r = Rect { x: cell.x + m, y: cell.y + m, w: cell.w - 2 * m, h: cell.h - 2 * m };
-            c.round(r, l.px(6) as f32, rgb, alpha * content, l.title_h());
+            c.round(r, l.px(6) as f32, rgb, alpha * content, l.top());
         }
         if let Some(p) = &item.icon {
-            c.picture(p, cell.x + (cell.w - p.w) / 2, cell.y + l.px(6) + (l.icon() - p.h) / 2, l.title_h(), content);
+            let (x, y) = if l.view == View::Icons {
+                (cell.x + (cell.w - p.w) / 2, cell.y + l.gap_px() + (l.icon() - p.h) / 2)
+            } else {
+                (cell.x + l.px(4) + (l.icon() - p.w) / 2, cell.y + (cell.h - p.h) / 2)
+            };
+            c.picture(p, x, y, l.top(), content);
         }
     }
+    if let Some(thumb) = l.thumb() {
+        c.round(thumb, l.px(4) as f32, s.look.text.rgb, content * 0.46, l.top());
+    }
     if let Some(m) = s.mark {
-        c.round(m, 1.0, s.look.accent, 0.95 * content, l.title_h());
+        c.round(m, 1.0, s.look.accent, 0.95 * content, l.top());
     }
 }
 
@@ -227,10 +262,25 @@ pub fn show(hwnd: HWND, s: &Scene) {
                 words(w, h, bits as *const u8, s);
             }
 
-            let blend = BLENDFUNCTION { BlendOp: AC_SRC_OVER as u8, SourceConstantAlpha: 255, AlphaFormat: AC_SRC_ALPHA as u8, ..Default::default() };
+            let blend = BLENDFUNCTION {
+                BlendOp: AC_SRC_OVER as u8,
+                SourceConstantAlpha: 255,
+                AlphaFormat: AC_SRC_ALPHA as u8,
+                ..Default::default()
+            };
             let at = POINT { x: s.at.0, y: s.at.1 };
             let size = SIZE { cx: w, cy: h };
-            let _ = UpdateLayeredWindow(hwnd, screen, Some(&at), Some(&size), dc, Some(&POINT::default()), COLORREF(0), Some(&blend), ULW_ALPHA);
+            let _ = UpdateLayeredWindow(
+                hwnd,
+                screen,
+                Some(&at),
+                Some(&size),
+                dc,
+                Some(&POINT::default()),
+                COLORREF(0),
+                Some(&blend),
+                ULW_ALPHA,
+            );
             SelectObject(dc, old);
             let _ = DeleteObject(bmp);
         }
@@ -246,27 +296,76 @@ unsafe fn words(w: i32, h: i32, bits: *const u8, s: &Scene) {
     GdipCreateBitmapFromScan0(w, h, w * 4, 0x000E_200B, Some(bits), &mut image);
     GdipGetImageGraphicsContext(image as *mut GpImage, &mut g);
     GdipSetTextRenderingHint(g, TextRenderingHintAntiAliasGridFit);
-    let title = Rect { x: l.px(12), y: 0, w: w - l.px(24), h: l.title_h() };
-    text(g, s.look, s.title, title, l.with_text(0, 13) as f32, true, false, false, s.seen);
+    let title = Rect { x: l.px(8), y: l.title_y(), w: w - l.px(16), h: l.title_h() };
+    let mut header = s.look.clone();
+    if let Some(color) = s.options.header_text {
+        header.text.rgb = color;
+        header.text.alpha = 1.;
+    }
+    let title_size = s.options.title_size.map(|t| l.px(t.clamp(8, 32))).unwrap_or_else(|| l.with_text(0, 13));
+    text(g, &header, s.title, title, title_size as f32, true, s.options.centered, false, s.seen);
     let content = s.content * s.seen;
     if content == 0.0 {
         GdipDeleteGraphics(g);
         GdipDisposeImage(image as *mut GpImage);
         return;
     }
-    GdipSetClipRectI(g, 0, l.title_h(), w, h - l.title_h(), CombineModeReplace);
+    if l.header_h() > 0 {
+        let cols = l.details();
+        let align = match s.options.align {
+            Some(1) => StringAlignmentNear,
+            Some(2) => StringAlignmentFar,
+            _ => StringAlignmentCenter,
+        };
+        let labels = if l.w < l.px(370) { ["Name", "Size", "Modified"] } else { ["Name", "File Size", "Last Modified Date"] };
+        for (r, label) in cols.into_iter().zip(labels) {
+            let size = (r.h as f32 * 0.72).min(l.with_text(0, 14) as f32);
+            text_aligned(g, &header, label, Rect { x: r.x + 2, w: (r.w - 4).max(1), ..r }, size, true, align, false, content);
+        }
+    }
+    GdipSetClipRectI(g, 0, l.top(), if l.thumb().is_some() { w - l.px(15) } else { w }, l.end() - l.top(), CombineModeReplace);
     for (i, item) in s.items.iter().enumerate() {
-        let c = l.cell(i);
-        if c.y + c.h > l.title_h() && c.y < h {
-            let r = Rect { x: c.x + l.px(2), y: c.y + l.px(l.icon + 8), w: c.w - l.px(4), h: l.with_text(0, 35) };
-            text(g, s.look, &item.name, r, l.with_text(0, 12) as f32, false, true, true, content);
+        let c = l.cell(s.cells.get(i).copied().unwrap_or(i));
+        if c.y + c.h <= l.top() || c.y >= l.end() {
+            continue;
+        }
+        let size = l.with_text(0, 12) as f32;
+        if l.view == View::Icons {
+            let r = Rect { x: c.x + l.px(2), y: c.y + l.icon() + l.gap_px() + l.px(2), w: c.w - l.px(4), h: l.with_text(0, 33) };
+            text(g, s.look, &item.name, r, size, false, true, true, content);
+        } else {
+            let x = c.x + l.icon() + l.px(11);
+            let mut right = c.x + c.w - l.px(5) - if l.thumb().is_some() { l.px(14) } else { 0 };
+            if l.view == View::Details {
+                let cols = l.details();
+                for (col, value) in [(cols[1], item.size_text()), (cols[2], item.date_text())] {
+                    text(
+                        g,
+                        s.look,
+                        &value,
+                        Rect { x: col.x + l.px(4), y: c.y, w: (col.w - l.px(6)).max(1), h: c.h },
+                        size,
+                        false,
+                        false,
+                        false,
+                        content,
+                    );
+                }
+                right = cols[0].w;
+            }
+            text(g, s.look, &item.name, Rect { x, y: c.y, w: (right - x - l.px(4)).max(1), h: c.h }, size, false, false, false, content);
         }
     }
     if let Some(n) = s.note {
-        let r = Rect { x: l.px(16), y: l.title_h() + l.px(20), w: w - l.px(32), h: (h - l.title_h() - l.px(24)).max(1) };
+        let r = Rect { x: l.px(16), y: l.top() + l.px(20), w: w - l.px(32), h: (h - l.title_h() - l.px(24)).max(1) };
         text(g, s.look, n, r, l.with_text(0, 12) as f32, false, true, true, content);
     }
     GdipDeleteGraphics(g);
+    #[cfg(test)]
+    if let Some(file) = crate::window_tests::CAPTURE.with(|p| p.take()) {
+        let png = windows::core::GUID::from_u128(0x557cf406_1a04_11d3_9a73_0000f81ef32e);
+        let _ = GdipSaveImageToFile(image as *mut GpImage, PCWSTR(wide(file).as_ptr()), &png, std::ptr::null());
+    }
     GdipDisposeImage(image as *mut GpImage);
 }
 

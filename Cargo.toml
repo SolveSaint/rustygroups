@@ -6,6 +6,7 @@ license = "MIT"
 description = "Named zones on the desktop, for rustyfiles"
 
 [dependencies]
+roxmltree = "0.20"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 windows-core = "0.58"
@@ -31,6 +32,7 @@ features = [
     "Win32_System_Registry",
     "Win32_System_SystemServices",
     "Win32_System_Threading",
+    "Win32_System_Time",
     "Win32_UI_Accessibility",
     "Win32_UI_Controls",
     "Win32_UI_HiDpi",
