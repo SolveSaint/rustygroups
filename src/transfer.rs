@@ -132,6 +132,24 @@ unsafe fn paths_of(d: &IDataObject) -> Vec<PathBuf> {
     out
 }
 
+/// Delete the shell item itself, including the .lnk rather than its target.
+/// Let Windows ask before any operation that cannot go to the Recycle Bin.
+pub fn recycle(owner: HWND, path: &std::path::Path) -> Result<bool> {
+    if crate::desktop::is_system(path) || !path.is_absolute() {
+        return Ok(false);
+    }
+    unsafe {
+        let op: IFileOperation = CoCreateInstance(&FileOperation, None, CLSCTX_ALL)?;
+        op.SetOwnerWindow(owner)?;
+        op.SetOperationFlags(FOFX_RECYCLEONDELETE | FOFX_ADDUNDORECORD | FOF_WANTNUKEWARNING)?;
+        let item: IShellItem = SHCreateItemFromParsingName(PCWSTR(wide(path).as_ptr()), None)?;
+        op.DeleteItem(&item, None)?;
+        op.PerformOperations()?;
+        Ok(!op.GetAnyOperationsAborted()?.as_bool()
+            && matches!(std::fs::symlink_metadata(path), Err(e) if e.kind() == std::io::ErrorKind::NotFound))
+    }
+}
+
 /// Moves or copies with Windows' own engine: its questions, its progress window, its undo. On a thread of its own.
 pub fn bring(d: Dropped, folder: PathBuf) -> std::thread::JoinHandle<()> {
     std::thread::spawn(move || unsafe {

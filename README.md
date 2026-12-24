@@ -18,6 +18,7 @@ In rustyfiles' look, here HyperGlass in its dark theme and Acrylic in its light 
 
 - After the installed add-on starts, right-click empty space on the Windows desktop and choose **New group**. On Windows 11 this may be under **Show more options**. The command opens RustyGroups if needed and creates a group on that monitor, ready to name. It also works from the title bar of an existing group.
 - Right-click an item for its Windows context menu. Right-click the title bar for group commands and **Settings**.
+- Click an item and press **Delete** to send it to the Recycle Bin. Windows prompts before permanent deletion if recycling is unavailable. For a shortcut, only the shortcut is deleted. For a system icon such as This PC or Recycle Bin, Delete removes it from the group.
 - Selecting an item in a group clears the Windows desktop selection. Clicking a desktop icon, blank desktop space or another group clears the previous group selection. Icons use a desktop-sized highlight. List and Details highlight the row.
 - Drag the title to move a group or drag its edges to resize it. All four sides snap flush. Drag farther to pull free.
   Right-click the title bar and open **Settings → Snap to** to toggle **Taskbar**, **Screen edges** and **Other groups** independently.

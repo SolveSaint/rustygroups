@@ -180,6 +180,12 @@ fn hidden_desktop_windows() {
             } else {
                 click();
             }
+            // A second app or a rename field must never delete a previous selection.
+            SendMessageW(h, WM_KILLFOCUS, WPARAM(0), LPARAM(0));
+            assert_eq!(with(h, |a| a.selected), Some(None));
+            SendMessageW(h, WM_KEYDOWN, WPARAM(VK_DELETE.0 as usize), LPARAM(1));
+            assert!(input.join("sample.txt").is_file());
+            click();
             // Exercise a blank icon view with no selected items, without clicking the user's desktop.
             let host = CreateWindowExW(WS_EX_NOACTIVATE, w!("STATIC"), None, WS_POPUP, 0, 0, 160, 140, None, None, None, None).unwrap();
             let list = CreateWindowExW(
@@ -323,7 +329,19 @@ fn hidden_desktop_windows() {
                     CAPTURE.with(|p| p.replace(Some(PathBuf::from(dest).join(format!("desktop-icons-{folder}.png")))));
                     with(h, |a| a.draw(h));
                 }
-                for id in ids {
+                // Delete on a virtual Bin only removes the group's icon.
+                with(h, |a| {
+                    a.selected = a.items.iter().position(|i| desktop::is_bin(&i.path));
+                    assert!(a.selected.is_some());
+                    a.menu = true;
+                });
+                delete_selected(h);
+                assert!(with(h, |a| a.selected.is_some()).unwrap());
+                with(h, |a| a.menu = false);
+                delete_selected(h);
+                wait_for_icons(4);
+                assert!(bin_pixels().is_none());
+                for id in [70, 71, 72, 73] {
                     assert!(settings::handle(h, id));
                 }
                 wait_for_icons(0);
@@ -572,6 +590,38 @@ fn hidden_desktop_windows() {
             settings::handle(h, 64);
         }
         println!("Verified automatic edges and manual overrides in a locked group");
+        // Optional local shell integration check. Never use a real layout's files.
+        if std::env::var_os("RG_TEST_DELETE").is_some() && with(h, |a| a.cfg.folder.as_deref() == Some(input.as_path())) == Some(true) {
+            use windows::core::Interface;
+            let target = input.join("sample.txt");
+            let link = input.join(format!("RustyGroups-Delete-Test-{}.lnk", std::process::id()));
+            assert!(!link.exists());
+            let shortcut: IShellLinkW = CoCreateInstance(&ShellLink, None, CLSCTX_INPROC_SERVER).unwrap();
+            shortcut.SetPath(PCWSTR(wide(&target).as_ptr())).unwrap();
+            shortcut.cast::<IPersistFile>().unwrap().Save(PCWSTR(wide(&link).as_ptr()), true).unwrap();
+            drop(shortcut);
+            with(h, |a| {
+                a.cfg.rolled = false;
+                a.peek = true;
+                a.draw(h);
+                a.watch(h);
+            });
+            let limit = Instant::now() + Duration::from_secs(10);
+            while !with(h, |a| a.items.iter().any(|i| i.path == link)).unwrap() {
+                assert!(Instant::now() < limit);
+                pump(80);
+            }
+            with(h, |a| {
+                a.selected = a.items.iter().position(|i| i.path == link);
+                assert_eq!(a.items[a.selected.unwrap()].path, link);
+                a.save();
+            });
+            delete_selected(h);
+            assert!(!link.exists(), "disposable shortcut was not recycled");
+            assert_eq!(std::fs::read_to_string(&target).unwrap(), "sample");
+            assert_eq!(with(h, |a| a.selected), Some(None));
+            println!("Recycled only the disposable shortcut {link:?}, target intact");
+        }
         let before = config::load(&dir).unwrap();
         let at = POINT { x: r.x + 10, y: r.y + 10 };
         PostMessageW(h, WM_NEW_GROUP, WPARAM(at.x as usize), LPARAM(at.y as isize)).unwrap();

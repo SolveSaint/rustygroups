@@ -122,6 +122,7 @@ struct App {
     note: Option<String>,
     hover: Option<usize>,
     selected: Option<usize>,
+    deleting: Option<PathBuf>,
     drop: bool,
     /// Where the dragged item would go.
     mark: Option<Rect>,
@@ -378,7 +379,7 @@ impl App {
         let folders = desktop::folders();
         let mut todo = Vec::new();
         for m in &mut self.cfg.members {
-            if m.display_only || !desktop::is_on(&m.path, &folders) {
+            if m.display_only || self.deleting.as_ref() == Some(&m.path) || !desktop::is_on(&m.path, &folders) {
                 continue;
             }
             if desktop::is_hidden(&m.path) == Some(false) {
@@ -712,7 +713,75 @@ fn select_group_item(hwnd: HWND) {
             log(&format!("Clear desktop selection: {e}"));
         }
     }
-    unsafe { SetTimer(hwnd, TIMER_SELECTION, 25, None) };
+    unsafe {
+        // The desktop panels normally stay inactive. Only an explicit item click
+        // takes keyboard focus, never a hover, title drag, or background refresh.
+        if !cfg!(test) {
+            let _ = SetForegroundWindow(hwnd);
+            let _ = SetFocus(hwnd);
+        }
+        SetTimer(hwnd, TIMER_SELECTION, 25, None);
+    }
+}
+
+fn delete_selected(hwnd: HWND) {
+    let Some((path, managed)) = with(hwnd, |a| {
+        if a.menu || a.edit.is_some() || a.press.is_some() || a.drop || a.collapsed() || a.ghost() || a.deleting.is_some() {
+            return None;
+        }
+        let path = a.items.get(a.selected?)?.path.clone();
+        let member = a.cfg.members.iter().find(|m| config::same(&m.path, &path));
+        if a.cfg.folder.is_none() && member.is_none() {
+            return None;
+        }
+        let managed = member.filter(|m| a.cfg.folder.is_none() && m.ours).map(|m| m.system);
+        a.selected = None;
+        a.hover = None;
+        a.deleting = Some(path.clone());
+        a.menu = true;
+        a.draw(hwnd);
+        Some((path, managed))
+    })
+    .flatten() else {
+        return;
+    };
+
+    // Shell dialogs can pump the message loop. Never hold the window borrow here.
+    // Restore the original attributes so a recovered desktop item will be visible.
+    let virtual_icon = desktop::is_system(&path);
+    let result = if virtual_icon {
+        Ok(true)
+    } else if managed.is_some_and(|system| !desktop::show(&path, system)) {
+        Err(windows::core::Error::from_win32())
+    } else {
+        transfer::recycle(hwnd, &path)
+    };
+    with(hwnd, |a| {
+        a.deleting = None;
+        a.menu = false;
+        if matches!(result, Ok(true)) {
+            if a.cfg.folder.is_none() {
+                if virtual_icon {
+                    a.release(&path);
+                } else {
+                    a.cfg.members.retain(|m| !config::same(&m.path, &path));
+                    a.save();
+                }
+            } else if virtual_icon {
+                a.cfg.options.set_icon(&path.to_string_lossy(), false);
+                a.save();
+            }
+        } else if managed.is_some() {
+            a.conceal();
+        }
+        a.watch(hwnd);
+        a.draw(hwnd);
+    });
+    if let Err(e) = result {
+        if e.code() != windows::core::HRESULT::from_win32(ERROR_CANCELLED.0) {
+            log(&format!("Delete item: {e}"));
+        }
+    }
 }
 
 fn context_menu(hwnd: HWND, at: POINT) {
@@ -1315,8 +1384,22 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
             }
             return DefWindowProcW(hwnd, msg, wp, lp);
         }
-        // a click must not bring the zone to the front: for rustyfiles that would be the end of Show Desktop
+        // Keep title and background clicks inactive. select_group_item opts in for icons.
         WM_MOUSEACTIVATE => return LRESULT(MA_NOACTIVATE as isize),
+        WM_KILLFOCUS => {
+            with(hwnd, |a| {
+                if !a.menu && a.selected.take().is_some() {
+                    a.hover = None;
+                    a.draw(hwnd);
+                }
+            });
+        }
+        WM_KEYDOWN if wp.0 == VK_DELETE.0 as usize => {
+            let plain = [VK_SHIFT, VK_CONTROL, VK_MENU, VK_LWIN, VK_RWIN].iter().all(|key| GetKeyState(key.0 as i32) >= 0);
+            if plain && lp.0 & (1 << 30) == 0 && GetForegroundWindow() == hwnd && GetFocus() == hwnd {
+                delete_selected(hwnd);
+            }
+        }
         WM_LIST => {
             with(hwnd, |a| {
                 a.conceal();
@@ -1652,6 +1735,7 @@ fn create(cfg: Zone) -> Result<HWND, String> {
             note: None,
             hover: None,
             selected: None,
+            deleting: None,
             drop: false,
             mark: None,
             scroll: 0,
