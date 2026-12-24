@@ -2,6 +2,10 @@
 
 # RustyGroups
 
+> **Development fork**
+>
+> This fork contains experimental enhancements to RustyGroups intended for contribution to the original project. For official releases, please visit [k1rkman/rustygroups](https://github.com/k1rkman/rustygroups).
+
 Named zones on the Windows desktop that group its icons, or show a folder. Made as an add-on for
 [rustyfiles](https://github.com/gelenmedya/rustyfiles): a separate program whose zones stay just above the desktop that rustyfiles (or
 Explorer) draws and under every other window, also after Win+D.
