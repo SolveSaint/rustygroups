@@ -28,6 +28,8 @@ pub struct Item {
     pub name: String,
     pub is_dir: bool,
     pub icon: Option<Picture>,
+    /// Last count from the background watcher, shared by the bin icon and its menu.
+    pub bin_full: Option<bool>,
     pub bytes: u64,
     pub created: u64,
     pub modified: u64,
@@ -190,7 +192,7 @@ fn look(path: &Path, is_dir: bool, icon: i32) -> Option<Item> {
     let (name, icon) = unsafe { shell_look(path, icon) };
     let name = name.or_else(|| path.file_name().map(|n| n.to_string_lossy().into_owned()))?;
     let (bytes, created, modified) = path.metadata().map(|m| (m.file_size(), m.creation_time(), m.last_write_time())).unwrap_or_default();
-    Some(Item { path: path.to_path_buf(), is_dir, name, icon, bytes, created, modified })
+    Some(Item { path: path.to_path_buf(), is_dir, name, icon, bin_full: None, bytes, created, modified })
 }
 
 /// The name as Windows shows it.
@@ -270,6 +272,7 @@ fn query_bin() -> Option<bool> {
 fn set_bin_icon(items: &mut [Item], full: bool, size: i32) -> bool {
     use windows::Win32::UI::WindowsAndMessaging::{CopyImage, DestroyIcon, GetIconInfo, HICON, ICONINFO, IMAGE_ICON, LR_DEFAULTCOLOR};
     let Some(item) = items.iter_mut().find(|i| crate::desktop::is_bin(&i.path)) else { return false };
+    item.bin_full = Some(full);
     let mut stock = SHSTOCKICONINFO { cbSize: std::mem::size_of::<SHSTOCKICONINFO>() as u32, ..Default::default() };
     let mut icon = ICONINFO::default();
     unsafe {
@@ -322,10 +325,13 @@ mod bin_tests {
         let mut items = [look(Path::new(crate::desktop::BIN), true, 48).unwrap()];
         assert!(query_bin().is_some());
         assert!(set_bin_icon(&mut items, false, 48));
+        assert_eq!(items[0].bin_full, Some(false));
         let empty = items[0].icon.as_ref().unwrap().px.clone();
         assert!(set_bin_icon(&mut items, true, 48));
+        assert_eq!(items[0].bin_full, Some(true));
         assert!(empty != items[0].icon.as_ref().unwrap().px);
         assert!(set_bin_icon(&mut items, false, 48));
+        assert_eq!(items[0].bin_full, Some(false));
         assert!(empty == items[0].icon.as_ref().unwrap().px);
         for size in [16, 32, 64, 96] {
             assert!(set_bin_icon(&mut items, true, size));

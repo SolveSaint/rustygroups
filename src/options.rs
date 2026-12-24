@@ -196,6 +196,7 @@ mod tests {
                 name: p.to_string(),
                 is_dir: false,
                 icon: None,
+                bin_full: None,
                 created: [3, 2, 1][n],
                 modified: [1, 3, 2][n],
                 bytes: 0,
