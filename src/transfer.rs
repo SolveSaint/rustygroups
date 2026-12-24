@@ -174,6 +174,17 @@ pub enum Release {
     Elsewhere,
 }
 
+/// A cloud-backed folder and the Desktop can be different volumes. A normal drop
+/// must move the actual item (including a .lnk), even when the shell defaults to copy.
+fn desktop_move(keys: MODIFIERKEYS_FLAGS) -> bool {
+    keys.0 & (MK_CONTROL.0 | MK_ALT) == 0
+}
+
+pub fn move_out(path: PathBuf, desktop: PathBuf) -> Option<std::thread::JoinHandle<()>> {
+    let paths = crate::config::incoming(vec![path], &desktop);
+    (!paths.is_empty()).then(|| bring(Dropped { paths, copy: false }, desktop))
+}
+
 /// The drag of a grouped file. The desktop is never given the drop (the file is on it already, and could be copied beside itself), and
 /// any other target gets a file that is visible again, because "hidden" would travel with it.
 #[implement(IDropSource)]
@@ -203,6 +214,11 @@ impl IDropSource_Impl for Source_Impl {
             return DRAGDROP_S_CANCEL;
         }
         if !self.grouped {
+            if desktop_move(keys) && crate::zorder::desktop_at(p) {
+                // Cancel the target's default copy. Only the source schedules the move.
+                self.release.set(Release::Desktop);
+                return DRAGDROP_S_CANCEL;
+            }
             return if crate::desktop::is_system(&self.path) { DRAGDROP_S_CANCEL } else { DRAGDROP_S_DROP };
         }
         if crate::groups(at) {
@@ -320,6 +336,40 @@ mod tests {
             assert!(file.exists());
         }
         std::fs::remove_dir_all(&base).unwrap();
+    }
+
+    #[test]
+    fn dragging_a_shortcut_to_the_desktop_moves_only_the_link() {
+        use windows::core::Interface;
+        assert!(desktop_move(MODIFIERKEYS_FLAGS(0)));
+        assert!(!desktop_move(MK_CONTROL));
+        assert!(!desktop_move(MODIFIERKEYS_FLAGS(MK_ALT)));
+        let dir = std::env::temp_dir().join(format!("rg-move-link-{}", std::process::id()));
+        let desktop = dir.join("Desktop");
+        std::fs::create_dir_all(&desktop).unwrap();
+        let target = dir.join("target.txt");
+        std::fs::write(&target, "original").unwrap();
+        let link = dir.join("Launcher.lnk");
+        unsafe {
+            OleInitialize(None).unwrap();
+            {
+                let shortcut: IShellLinkW = CoCreateInstance(&ShellLink, None, CLSCTX_INPROC_SERVER).unwrap();
+                shortcut.SetPath(PCWSTR(wide(&target).as_ptr())).unwrap();
+                shortcut.cast::<IPersistFile>().unwrap().Save(PCWSTR(wide(&link).as_ptr()), true).unwrap();
+            }
+            OleUninitialize();
+        }
+        let before = std::fs::read(&link).unwrap();
+        move_out(link.clone(), desktop.clone()).unwrap().join().unwrap();
+        let moved = desktop.join("Launcher.lnk");
+        assert!(!link.exists());
+        assert_eq!(std::fs::read(&moved).unwrap(), before);
+        assert_eq!(std::fs::read_to_string(&target).unwrap(), "original");
+        assert!(move_out(moved.clone(), desktop.clone()).is_none());
+        std::fs::remove_file(moved).unwrap();
+        std::fs::remove_file(target).unwrap();
+        std::fs::remove_dir(desktop).unwrap();
+        std::fs::remove_dir(dir).unwrap();
     }
 
     #[test]

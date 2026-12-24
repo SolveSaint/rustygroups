@@ -42,8 +42,15 @@ pub fn target(order: &[Win], me: isize) -> Option<isize> {
 
 /// Whether the desktop itself (rustyfiles' or Explorer's) is what the user sees at this point of the screen.
 pub fn desktop_at(p: POINT) -> bool {
+    desktop_window(unsafe { WindowFromPoint(p) })
+}
+
+pub fn desktop_window(window: HWND) -> bool {
     unsafe {
-        let h = GetAncestor(WindowFromPoint(p), GA_ROOT);
+        let h = GetAncestor(window, GA_ROOT);
+        if h.is_invalid() {
+            return false;
+        }
         !GetPropW(h, w!("rustyfiles.DesktopCover")).is_invalid()
             || h == GetShellWindow()
             || FindWindowExW(h, None, w!("SHELLDLL_DefView"), None).is_ok_and(|v| !v.is_invalid())

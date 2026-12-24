@@ -27,12 +27,14 @@ const SYSTEM: [&str; 5] = [
     "::{5399E694-6CE5-4D6C-8FCE-1D8870FDCBA0}",
 ];
 
-/// The user's Desktop (`RUSTYGROUPS_DESKTOP` for a test copy) and the one all users share.
+/// Never fall back to the shared Desktop as the destination of a move.
+pub fn user_folder() -> Option<PathBuf> {
+    std::env::var_os("RUSTYGROUPS_DESKTOP").map(PathBuf::from).or_else(|| known(&FOLDERID_Desktop))
+}
+
+/// The user's Desktop and the one all users share.
 pub fn folders() -> Vec<PathBuf> {
-    if let Some(d) = std::env::var_os("RUSTYGROUPS_DESKTOP") {
-        return std::iter::once(d.into()).chain(public()).collect();
-    }
-    known(&FOLDERID_Desktop).into_iter().chain(public()).collect()
+    user_folder().into_iter().chain(public()).collect()
 }
 
 /// The desktop all users share (`RUSTYGROUPS_PUBLIC` for a test copy).

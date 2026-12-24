@@ -16,42 +16,42 @@ In rustyfiles' look, here HyperGlass in its dark theme and Acrylic in its light 
 
 ## Use
 
+- Right-click an item for its Windows context menu. Right-click the title bar for group commands and **Settings**.
+- Selecting a desktop icon or clicking another group clears the previous selection. Icons use a desktop-sized highlight. List and Details highlight the row.
 - Drag the title to move a group or drag its edges to resize it. All four sides snap flush. Drag farther to pull free.
-  Right-click the group and open **Window settings → Snap to** to toggle **Taskbar**, **Screen edges** and **Other groups** independently.
-  All three are on by default. **Lock position and size** keeps the group in place.
-- **Title bar:** choose Top or Bottom in Window settings. Double-click the title to collapse toward that edge.
-- **Corners:** turn off **Rounded corners** in Window settings for square edges, including when collapsed.
-- In **Window settings → View & columns**, choose **Icons**, **List** or **Details**. List and Details measure the longest name and fill down, then across as the group widens. Each Details column repeats the sortable folder headings.
-- Drag a vertical divider in List or a header divider in Details to set widths, even in a locked group. Repeated columns share the same widths. Double-click a divider or choose **Auto-size columns** to reset the current view. List and Details remember widths separately for each group.
-- **Icons & text** controls the group's icon size, spacing, font and label size. **Title bar** controls its position, alignment and title size. Open **Window settings → Themes** for the color presets.
+  Right-click the title bar and open **Settings → Snap to** to toggle **Taskbar**, **Screen edges** and **Other groups** independently.
+  All three are on by default. **Lock group** keeps the group in place.
+- **Title bar:** choose Top or Bottom in Settings. Double-click the title to collapse toward that edge.
+- **Corners:** turn off **Rounded corners** in Settings for square edges, including when collapsed.
+- In **Settings → View**, choose **Icons**, **List** or **Details**. List and Details measure the longest name and fill down, then across as the group widens. Each Details column repeats the sortable folder headings.
+- Drag a vertical divider in List or a header divider in Details to set widths, even in a locked group. Repeated columns share the same widths. Double-click a divider or choose **Auto-fit columns** to reset the current view. List and Details remember widths separately for each group.
+- **Icons & text** controls the group's icon size, spacing, font and label size. **Title bar** controls its position, alignment and title size. Open **Settings → Themes** for the color presets.
 - Try **Ember** (charcoal and apricot), **High Tide** (deep blue and cyan), **Iris** (violet and lilac) or **Linen** (cream and copper). Built-ins keep the current opacity. **Follow RustyFiles** restores the host colors and material.
-- **Customize colors…** accepts hex colors or the Windows picker. Clear a field to restore its default. Leave the name blank for a change local to this group, or use **Save as theme…** to save colors and opacity together. Apply the copy from **My themes** on any group.
+- **Edit colors…** accepts hex colors or the Windows picker. Clear a field to restore its default. Leave the name blank for a change local to this group, or use **Save as…** to save colors and opacity together. Apply the copy from **My themes** on any group.
 - Built-ins are read-only. Replacing or deleting a saved theme asks for confirmation. Groups already using that theme keep their appearance. Named themes are stored in `themes.json` beside `config.json`, separately from layout backups.
 - **Add:** drag icons from the desktop into the zone. The files **stay in the Desktop folder**; the zone only hides them on the desktop
   (the attributes "hidden" and "system"), so they do not show twice.
-- **This PC, the Recycle Bin and the shortcuts of all users:** right click › Add from the desktop. (rustyfiles does not let them be
+- **This PC, the Recycle Bin and the shortcuts of all users:** right-click the title bar and choose **Add from desktop**. (rustyfiles does not let them be
   dragged off its desktop.) System icons are hidden with Windows' own "Desktop icon settings". Shortcuts in `C:\Users\Public\Desktop`
   need the administrator's consent once, which gives your account only the right to change their attributes.
 - **Order:** drag an icon within the zone to change its order. In a folder, choose Sort by for automatic sorting.
-  For fixed grid positions, enable **Custom icon positions (keep gaps)** and drag icons to individual cells.
-- **Recycle Bin in a folder:** enable **Show Recycle Bin** in Window settings. Double-click to open it. The icon updates
+  For fixed grid positions, enable **Manual layout** and drag icons to individual cells.
+- **Recycle Bin in a folder:** enable **Show Recycle Bin** in Settings. Double-click to open it. The icon updates
   when the bin fills or empties. This leaves the desktop icon in place. External drops on the bin are ignored.
 - **Layouts:** back up or restore zones, or import local Portals settings. Import reads Portals files without changing them.
   Each tab becomes a separate zone. Backups store settings and paths, so keep them private.
-- **Take out:** drag the icon back to the desktop, or right click › Remove from zone.
+- Drag an icon out of a desktop group to reveal it on the desktop. From a folder group, dragging to the desktop moves the item. Hold Ctrl to copy. Moving a shortcut leaves its target in place.
 - **Open:** double click. Folders open in rustyfiles.
-- **More zones:** right click › New zone. Icons can be dragged from one zone to another. Deleting a zone shows its files on the desktop
-  again; the last zone cannot be deleted.
-- Right-click to rename a group. **Window settings → Opacity** adjusts the background.
+- Choose **New group** on a title bar to add a group. Drag icons between groups. **Delete group** returns grouped desktop icons to the desktop. The last group stays open.
+- Choose **Rename…** on the title bar to rename the group. **Settings → Opacity** adjusts its background.
 - **Collapsed zones** open temporarily while the pointer is over them.
-- **Hide until the pointer is over it:** only a faint outline stays. If you forgot where a zone is, start the program again: it shows for
-  a few seconds.
-- **Show a folder…:** the zone shows a folder instead; what you drop on it then is **moved** into that folder (copied with Ctrl).
-- **Start with Windows:** right click. Off until you turn it on.
+- **Auto-hide** leaves a faint outline until you point at the group. Open RustyGroups again to reveal hidden groups briefly.
+- **Choose folder…** displays a folder. Dropping files there moves them into that folder. Hold Ctrl to copy. Choose **Use desktop icons** to switch back.
+- Enable **Start with Windows** on the title bar menu to launch at sign-in.
 - **Look:** the zones follow rustyfiles while they run (its `look.json`): theme and colours, accent, window material (Mica, Mica Alt,
   Acrylic, Solid, HyperGlass), font and text size. Without that file they take the theme and the material from rustyfiles' settings, else
   the theme from Windows. The opacity of each zone is your own; at 100 % the material shows best.
-- **Language:** right click. English or Romanian; Automatic follows rustyfiles, then Windows.
+- Choose English or Romanian under **Language**. **Automatic** follows rustyfiles, then Windows.
 
 ## What it leaves on your PC
 

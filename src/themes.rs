@@ -246,13 +246,13 @@ pub(super) fn append(menu: HMENU, zone: &Zone, library: &Library) {
                 });
             }
         } else {
-            entry(m, MF_GRAYED, 0, "Cannot read themes.json");
+            entry(m, MF_GRAYED, 0, "Themes unavailable");
         }
-        entry(m, MF_STRING, CUSTOM, "Customize colors…");
-        entry(m, MF_STRING, SAVE_AS, "Save as theme…");
+        entry(m, MF_STRING, CUSTOM, "Edit colors…");
+        entry(m, MF_STRING, SAVE_AS, "Save as…");
         if let Ok(list) = library {
             if !list.is_empty() {
-                submenu(m, "Delete saved theme", |p| {
+                submenu(m, "Delete theme", |p| {
                     for (i, s) in list.iter().enumerate() {
                         entry(p, MF_STRING, DELETE + i, &s.name.replace('&', "&&"));
                     }

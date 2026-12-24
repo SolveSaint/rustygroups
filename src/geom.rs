@@ -179,6 +179,17 @@ impl Layout {
         let range = (self.end() - self.top() - t.h).max(1);
         ((y - self.top() - grab).clamp(0, range) as i64 * self.max_scroll() as i64 / range as i64) as i32
     }
+    /// Match the desktop selection without changing the saved grid or its hit targets.
+    pub fn icon_highlight(&self, cell: Rect, spacing: i32) -> Rect {
+        let edge = self.px(1);
+        let available = (self.w - 2 * edge).max(1);
+        // A compact grid can use the empty space between pictures, up to the next icon.
+        let width = spacing.max(self.icon()).min(2 * cell.w - self.icon()).clamp(1, available);
+        // Allow for rounding when the font and icon scale separately at high DPI.
+        let height = (self.icon() + self.px(42)).min(cell.h + self.gap_px().min(self.px(1)));
+        let x = (cell.x + (cell.w - width).div_euclid(2)).clamp(edge, edge + available - width);
+        Rect { x, y: cell.y + (cell.h - height) / 2, w: width, h: height }
+    }
     pub fn gap_px(&self) -> i32 {
         self.px(self.gap.unwrap_or(6).clamp(0, 40))
     }
@@ -567,6 +578,21 @@ mod tests {
             count,
             scroll: 0,
         }
+    }
+
+    #[test]
+    fn desktop_selection_fits_the_compact_grid_without_moving_icons() {
+        let l = Layout { icon: 48, text: 108, custom_width: Some(60), gap: Some(3), ..layout(5) };
+        for index in 0..5 {
+            let cell = l.cell(index);
+            let highlight = l.icon_highlight(cell, 75);
+            assert_eq!((highlight.w, highlight.h), (75, 90));
+            assert!(highlight.x >= 1 && highlight.x + highlight.w < l.w);
+            assert_eq!(l.hit(cell.x + 33, cell.y + 24), Hit::Item(index));
+        }
+        let large = Layout { scale: 2.0, w: 720, h: 480, ..l };
+        let r = large.icon_highlight(large.cell(1), 150);
+        assert_eq!((r.w, r.h), (150, 180));
     }
 
     #[test]

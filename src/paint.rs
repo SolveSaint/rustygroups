@@ -8,7 +8,8 @@ use windows::core::{w, PCWSTR};
 use windows::Win32::Foundation::{COLORREF, HWND, POINT, SIZE};
 use windows::Win32::Graphics::Gdi::*;
 use windows::Win32::Graphics::GdiPlus::*;
-use windows::Win32::UI::WindowsAndMessaging::{UpdateLayeredWindow, ULW_ALPHA};
+use windows::Win32::UI::HiDpi::GetSystemMetricsForDpi;
+use windows::Win32::UI::WindowsAndMessaging::{UpdateLayeredWindow, SM_CXICONSPACING, ULW_ALPHA};
 
 pub struct Scene<'a> {
     /// Where the window goes, together with its new picture, so a resize from the left or the top does not jump.
@@ -303,22 +304,24 @@ fn shapes(c: &mut Canvas, s: &Scene) {
             c.round(r, 0., s.options.colors.divider.unwrap_or(s.look.text.rgb), content * 0.18, l.top());
         }
     }
+    // Paint both backgrounds before any icons. A desktop-sized highlight may extend past a compact cell.
+    let cell_for = |i| l.cell(s.cells.get(i).copied().unwrap_or(i));
+    for (index, ink, min_alpha) in [(s.hover.filter(|i| Some(*i) != s.selected), s.look.hover, 0.1), (s.selected, s.look.selection, 0.2)] {
+        let Some(i) = index.filter(|i| *i < s.items.len()) else { continue };
+        let cell = cell_for(i);
+        let (r, radius) = if l.view == View::Icons {
+            let spacing = unsafe { GetSystemMetricsForDpi(SM_CXICONSPACING, l.px(96) as u32) };
+            (l.icon_highlight(cell, spacing), l.px(3))
+        } else {
+            let m = l.px(2);
+            (Rect { x: cell.x + m, y: cell.y + m, w: cell.w - 2 * m, h: cell.h - 2 * m }, l.px(6))
+        };
+        c.round(r, radius as f32, ink.rgb, seen(ink, min_alpha) * content, l.top());
+    }
     for (i, item) in s.items.iter().enumerate() {
-        let cell = l.cell(s.cells.get(i).copied().unwrap_or(i));
+        let cell = cell_for(i);
         if cell.y + cell.h <= l.top() || cell.y >= l.end() {
             continue;
-        }
-        let shade = if s.selected == Some(i) {
-            Some((s.look.selection.rgb, seen(s.look.selection, 0.2)))
-        } else if s.hover == Some(i) {
-            Some((s.look.hover.rgb, seen(s.look.hover, 0.1)))
-        } else {
-            None
-        };
-        if let Some((rgb, alpha)) = shade {
-            let m = l.px(2);
-            let r = Rect { x: cell.x + m, y: cell.y + m, w: cell.w - 2 * m, h: cell.h - 2 * m };
-            c.round(r, l.px(6) as f32, rgb, alpha * content, l.top());
         }
         if let Some(p) = &item.icon {
             let (x, y) = if l.view == View::Icons {

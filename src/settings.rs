@@ -24,34 +24,33 @@ fn numbers(m: HMENU, name: &str, base: usize, values: &[i32], value: Option<i32>
 }
 pub fn append(m: HMENU, z: &Zone, library: &themes::Library) {
     let o = &z.options;
-    submenu(m, "Window settings", |s| {
-        check(s, 20, "Lock position and size", o.locked);
+    submenu(m, "Settings", |s| {
+        check(s, 20, "Lock group", o.locked);
         submenu(s, t("Snap to", "Aliniere la"), |p| {
             check(p, 60, t("Taskbar", "Bara de activități"), !o.no_snap_taskbar);
             check(p, 61, t("Screen edges", "Marginile ecranului"), !o.no_snap_screen);
             check(p, 62, t("Other groups", "Alte grupuri"), !o.no_snap_groups);
         });
         submenu(s, "Title bar", |p| {
-            check(p, 21, "Top — collapse upward", !o.bottom);
-            check(p, 22, "Bottom — collapse downward", o.bottom);
+            check(p, 21, "Top", !o.bottom);
+            check(p, 22, "Bottom", o.bottom);
             check(p, 23, "Center title", o.centered);
             numbers(p, "Title size", 1100, FONT_SIZES, o.title_size);
         });
         entry(s, MF_SEPARATOR, 0, "");
-        submenu(s, "View && columns", |p| {
+        submenu(s, "View", |p| {
             check(p, 24, "Icons", o.view == View::Icons);
             check(p, 25, "List", o.view == View::List);
             check(p, 26, "Details", o.view == View::Details);
             entry(p, MF_SEPARATOR, 0, "");
             if o.view != View::Icons {
                 let auto = if o.view == View::List { o.list_width.is_none() } else { o.manual_details.is_none() };
-                check(p, 63, "Auto-size columns", auto);
-                entry(p, MF_STRING | MF_GRAYED, 0, "Drag to resize, double-click to reset");
+                check(p, 63, "Auto-fit columns", auto);
             }
             if o.view == View::Icons {
-                check(p, 34, "Custom icon positions (keep gaps)", o.grid);
+                check(p, 34, "Manual layout", o.grid);
                 if o.grid {
-                    entry(p, MF_STRING, 35, "Pack icons together");
+                    entry(p, MF_STRING, 35, "Reset positions");
                 }
             }
             if o.view == View::Details {
@@ -59,6 +58,7 @@ pub fn append(m: HMENU, z: &Zone, library: &themes::Library) {
                     for (i, label) in ["Center", "Left", "Right"].iter().enumerate() {
                         check(p, 50 + i, label, o.align.unwrap_or(0) == i as i32);
                     }
+                    entry(p, MF_SEPARATOR, 0, "");
                     for (i, n) in [20, 24, 28, 32, 40].iter().enumerate() {
                         check(p, 53 + i, &format!("{n} px high"), o.column_height.unwrap_or(20) == *n);
                     }
@@ -73,14 +73,14 @@ pub fn append(m: HMENU, z: &Zone, library: &themes::Library) {
                     (Sort::Type, "Type"),
                     (Sort::Created, "Date created"),
                     (Sort::Modified, "Date modified"),
-                    (Sort::Manual, "Manual order"),
+                    (Sort::Manual, "Manual"),
                 ]
                 .iter()
                 .enumerate()
                 {
                     check(p, 27 + i, name, *mode == o.sort);
                 }
-                check(p, 33, "File size", o.sort == Sort::Size);
+                check(p, 33, "Size", o.sort == Sort::Size);
                 if o.sort != Sort::Manual {
                     check(p, 32, "Descending", o.descending);
                 }
@@ -89,7 +89,7 @@ pub fn append(m: HMENU, z: &Zone, library: &themes::Library) {
         entry(s, MF_SEPARATOR, 0, "");
         submenu(s, "Icons && text", |s| {
             numbers(s, "Icon size", 1000, ICONS, o.icon);
-            numbers(s, "Item spacing", 1020, GAPS, o.gap);
+            numbers(s, "Spacing", 1020, GAPS, o.gap);
             submenu(s, "Font", |p| {
                 check(p, 1060, "Follow RustyFiles", o.font.is_none());
                 for (i, f) in FONTS.iter().enumerate() {
@@ -107,10 +107,10 @@ pub fn append(m: HMENU, z: &Zone, library: &themes::Library) {
         });
     });
     submenu(m, "Layouts", |s| {
-        entry(s, MF_STRING, 40, "Back up current layout");
-        entry(s, MF_STRING, 41, "Restore layout…");
+        entry(s, MF_STRING, 40, "Back up");
+        entry(s, MF_STRING, 41, "Restore…");
         entry(s, MF_STRING, 42, "Import from Portals…");
-        entry(s, MF_STRING, 43, "Open backup folder");
+        entry(s, MF_STRING, 43, "Open backups");
     });
 }
 fn number(id: usize, start: usize, list: &[i32]) -> Option<i32> {

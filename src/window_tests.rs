@@ -70,6 +70,12 @@ fn hidden_desktop_windows() {
                     let dest = PathBuf::from(dest);
                     CAPTURE.with(|p| p.replace(Some(dest.join(format!("zone-{i}-saved.png")))));
                     a.draw(h);
+                    if !a.items.is_empty() {
+                        a.selected = Some(1.min(a.items.len() - 1));
+                        CAPTURE.with(|p| p.replace(Some(dest.join(format!("zone-{i}-selected.png")))));
+                        a.draw(h);
+                        a.selected = None;
+                    }
                     let saved_layout = a.layout(scale(h));
                     if saved_layout.view != options::View::Icons {
                         println!("zone {i}: {} px widest name, {} column(s)", saved_layout.name_width, saved_layout.cols());
@@ -106,6 +112,22 @@ fn hidden_desktop_windows() {
         assert!(items > 0);
         println!("{} hidden windows, {} items", all.len(), items);
         let h = all[0];
+        if std::env::var_os("RG_TEST_BACKUP").is_none() && std::env::var_os("RG_TEST_PORTALS").is_none() {
+            let layout = with(h, |a| a.layout(scale(h))).unwrap();
+            let cell = layout.cell(0);
+            let p = POINT { x: cell.x + cell.w / 2, y: cell.y + cell.h / 2 };
+            assert_eq!(hit_at(h, p, true), Hit::Item(0));
+            assert_eq!(hit_at(h, POINT { x: 1, y: 1 }, true), Hit::Title);
+            let at = LPARAM(((p.y << 16) | p.x) as isize);
+            SendMessageW(h, WM_LBUTTONDOWN, WPARAM(0), at);
+            SendMessageW(h, WM_LBUTTONUP, WPARAM(0), at);
+            assert_eq!(with(h, |a| a.selected), Some(Some(0)));
+            let desktop = GetShellWindow();
+            if !desktop.is_invalid() {
+                on_event(HWINEVENTHOOK::default(), EVENT_OBJECT_SELECTION, desktop, 0, 0, 0, 0);
+                assert_eq!(with(h, |a| a.selected), Some(None));
+            }
+        }
         let bin_pixels =
             || with(h, |a| a.items.iter().find(|i| desktop::is_bin(&i.path)).and_then(|i| i.icon.as_ref()).map(|p| p.px.clone())).flatten();
         let wait_bin = |previous: Option<&Vec<u32>>| {
@@ -283,6 +305,7 @@ fn hidden_desktop_windows() {
         });
         let r = with(h, |a| a.cfg.rect()).unwrap();
         let header = LPARAM((((r.h - 14) << 16) | 60) as isize);
+        assert_eq!(hit_at(h, point(header), true), Hit::Title);
         SendMessageW(h, WM_LBUTTONDOWN, WPARAM(0), header);
         assert!(with(h, |a| a.press.is_none()).unwrap());
         SendMessageW(h, WM_LBUTTONUP, WPARAM(0), header);

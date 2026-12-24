@@ -16,6 +16,7 @@ mod material;
 mod options;
 mod paint;
 mod settings;
+mod shell_menu;
 mod themes;
 mod transfer;
 #[cfg(test)]
@@ -83,7 +84,6 @@ const MENU_OPEN: usize = 1;
 const MENU_CHOOSE: usize = 2;
 const MENU_QUIT: usize = 3;
 const MENU_GROUP: usize = 4;
-const MENU_REMOVE: usize = 5;
 const MENU_NAME: usize = 6;
 const MENU_ROLL: usize = 7;
 const MENU_HIDE: usize = 8;
@@ -136,6 +136,7 @@ struct App {
     /// How many more looks a zone stays open without the pointer (shown at the start, so the user sees where it is).
     linger: u32,
     menu: bool,
+    shell_handler: Option<Rc<shell_menu::Handler>>,
     /// The name box, while it is open.
     edit: Option<HWND>,
 }
@@ -483,8 +484,15 @@ fn cursor() -> POINT {
 }
 
 fn hit(hwnd: HWND, p: POINT) -> Hit {
+    hit_at(hwnd, p, false)
+}
+
+fn hit_at(hwnd: HWND, p: POINT, context: bool) -> Hit {
     with(hwnd, |a| {
-        let h = a.layout(scale(hwnd)).hit(p.x, p.y);
+        let mut layout = a.layout(scale(hwnd));
+        // The resize strip is only for left-button drags. Right-clicks use the entire title bar.
+        layout.locked |= context;
+        let h = layout.hit(p.x, p.y);
         if let Hit::Item(cell) = h {
             if a.cfg.options.custom_grid() {
                 return a.cells.iter().position(|p| *p == cell).map(Hit::Item).unwrap_or(Hit::Empty);
@@ -663,14 +671,54 @@ fn entry(m: HMENU, flags: MENU_ITEM_FLAGS, id: usize, text: &str) {
     }
 }
 
-fn menu(hwnd: HWND, at: POINT) {
+// Groups use WS_EX_NOACTIVATE, so a desktop click need not send WM_KILLFOCUS.
+fn clear_selection(except: Option<HWND>) {
+    for h in windows() {
+        if Some(h) != except {
+            with(h, |a| {
+                if !a.menu && a.selected.take().is_some() {
+                    a.hover = None;
+                    a.draw(h);
+                }
+            });
+        }
+    }
+}
+
+fn context_menu(hwnd: HWND, at: POINT) {
+    if with(hwnd, |a| a.menu).unwrap_or(true) {
+        return;
+    }
+    clear_selection(None);
+    match hit_at(hwnd, at, true) {
+        Hit::Title => group_menu(hwnd),
+        Hit::Item(index) => {
+            let Some(path) = with(hwnd, |a| {
+                let path = a.items.get(index)?.path.clone();
+                a.menu = true;
+                a.selected = Some(index);
+                a.draw(hwnd);
+                Some(path)
+            })
+            .flatten() else {
+                return;
+            };
+            let result = shell_menu::show(hwnd, &path, cursor());
+            with(hwnd, |a| a.menu = false);
+            if let Err(e) = result {
+                if e.code() != windows::core::HRESULT::from_win32(ERROR_CANCELLED.0) {
+                    log(&format!("Windows item menu: {e}"));
+                }
+            }
+        }
+        _ => {}
+    }
+}
+
+fn group_menu(hwnd: HWND) {
     let Some(shown) = with(hwnd, |a| a.cfg.folder.clone()) else { return };
     let grouping = shown.is_none();
     let folder = shown.or_else(|| desktop::folders().into_iter().next()).unwrap_or_default();
-    let item = match hit(hwnd, at) {
-        Hit::Item(i) if grouping => with(hwnd, |a| a.items.get(i).map(|i| i.path.clone())).flatten(),
-        _ => None,
-    };
     let Some((rolled, autohide)) = with(hwnd, |a| {
         a.menu = true;
         (a.cfg.rolled, a.cfg.autohide)
@@ -687,10 +735,6 @@ fn menu(hwnd: HWND, at: POINT) {
     let library = themes::library();
     let chosen = unsafe {
         let Ok(m) = CreatePopupMenu() else { return };
-        if item.is_some() {
-            entry(m, MF_STRING, MENU_REMOVE, t("Remove from zone", "Scoate din zonă"));
-            let _ = AppendMenuW(m, MF_SEPARATOR, 0, None);
-        }
         if grouping {
             let Ok(s) = CreatePopupMenu() else { return };
             for (i, p) in add.iter().enumerate() {
@@ -702,27 +746,32 @@ fn menu(hwnd: HWND, at: POINT) {
                 let _ = AppendMenuW(s, MF_STRING, MENU_ADD + i, PCWSTR(t.as_ptr()));
             }
             let kind = if add.is_empty() { MF_POPUP | MF_GRAYED } else { MF_POPUP };
-            entry(m, kind, s.0 as usize, t("A&dd from the desktop", "A&daugă de pe desktop"));
+            entry(m, kind, s.0 as usize, t("A&dd from desktop", "A&daugă de pe desktop"));
             let _ = AppendMenuW(m, MF_SEPARATOR, 0, None);
         }
         if let Some(zone) = with(hwnd, |a| a.cfg.clone()) {
             settings::append(m, &zone, &library);
         }
         entry(m, MF_STRING, MENU_NAME, t("&Rename…", "&Redenumește…"));
-        entry(m, mark(rolled), MENU_ROLL, t("Collapse to title bar", "Strânge la titlu"));
+        entry(m, MF_STRING, MENU_ROLL, if rolled { t("Expand", "Extinde") } else { t("Collapse", "Restrânge") });
         let _ = AppendMenuW(m, MF_SEPARATOR, 0, None);
-        entry(m, MF_STRING, MENU_OPEN, t("Open the folder", "Deschide folderul"));
-        entry(m, MF_STRING, MENU_CHOOSE, t("Show a folder…", "Arată un folder…"));
+        entry(
+            m,
+            MF_STRING,
+            MENU_OPEN,
+            if grouping { t("Open desktop", "Deschide desktopul") } else { t("Open folder", "Deschide folderul") },
+        );
+        entry(m, MF_STRING, MENU_CHOOSE, t("Choose folder…", "Alege folderul…"));
         if !grouping {
-            entry(m, MF_STRING, MENU_GROUP, t("Group files of the desktop", "Grupează fișiere de pe desktop"));
+            entry(m, MF_STRING, MENU_GROUP, t("Use desktop icons", "Pictograme desktop"));
         }
         // apart from "roll up": the two were easily taken for each other
         let _ = AppendMenuW(m, MF_SEPARATOR, 0, None);
-        entry(m, mark(autohide), MENU_HIDE, t("&Hide until the pointer is over it", "&Ascunde până trece mouse-ul"));
+        entry(m, mark(autohide), MENU_HIDE, t("Auto-&hide", "&Ascundere automată"));
         let _ = AppendMenuW(m, MF_SEPARATOR, 0, None);
-        entry(m, MF_STRING, MENU_NEW, t("&New zone", "Zonă &nouă"));
+        entry(m, MF_STRING, MENU_NEW, t("&New group", "Grup &nou"));
         let last = if windows().len() < 2 { MF_GRAYED } else { MF_STRING };
-        entry(m, last, MENU_DELETE, t("D&elete the zone", "Ș&terge zona"));
+        entry(m, last, MENU_DELETE, t("D&elete group", "Ș&terge grupul"));
         let _ = AppendMenuW(m, MF_SEPARATOR, 0, None);
         if std::env::var_os("RUSTYGROUPS_CONFIG_DIR").is_none() {
             entry(m, mark(autostart::is_on()), MENU_START, t("Start with &Windows", "Pornește odată cu &Windows"));
@@ -734,7 +783,7 @@ fn menu(hwnd: HWND, at: POINT) {
             entry(l, mark(now == Some("ro")), MENU_ROMANIAN, "&Română");
             entry(m, MF_POPUP, l.0 as usize, t("&Language", "&Limbă (Language)"));
         }
-        entry(m, MF_STRING, MENU_QUIT, t("Close RustyGroups", "Închide RustyGroups"));
+        entry(m, MF_STRING, MENU_QUIT, t("Exit RustyGroups", "Închide RustyGroups"));
         // without the foreground the menu does not close on a click elsewhere
         let _ = SetForegroundWindow(hwnd);
         let p = cursor();
@@ -786,14 +835,6 @@ fn menu(hwnd: HWND, at: POINT) {
         }
         MENU_NEW => new_zone(hwnd),
         MENU_DELETE => delete(hwnd),
-        MENU_REMOVE => {
-            if let Some(p) = item {
-                with(hwnd, |a| {
-                    a.release(&p);
-                    a.watch(hwnd);
-                });
-            }
-        }
         MENU_START => {
             if let Err(e) = autostart::set(!autostart::is_on()) {
                 std::thread::spawn(move || fail(&e));
@@ -846,9 +887,9 @@ fn delete(hwnd: HWND) {
     };
     let sure = n == 0 || {
         let t = wide(if lang::romanian() {
-            format!("Ștergi zona „{title}”?\n\nFișierele din ea ({n}) rămân pe desktop și redevin vizibile acolo.")
+            format!("Ștergi grupul „{title}”?\n\nFișierele din grup ({n}) rămân pe desktop și redevin vizibile acolo.")
         } else {
-            format!("Delete the zone \"{title}\"?\n\nThe files in it ({n}) stay on the desktop and can be seen there again.")
+            format!("Delete group \"{title}\"?\n\nThe files in it ({n}) stay on the desktop and can be seen there again.")
         });
         unsafe { MessageBoxW(None, PCWSTR(t.as_ptr()), w!("RustyGroups"), MB_YESNO | MB_ICONQUESTION | MB_SETFOREGROUND) == IDYES }
     };
@@ -1015,8 +1056,21 @@ fn mouse_move(hwnd: HWND, p: POINT) {
             let _ = ReleaseCapture();
         }
         let grouped = with(hwnd, |a| a.cfg.folder.is_none()).unwrap_or(false);
-        match transfer::drag_out(hwnd, &path, grouped) {
-            // let go on the desktop or given to another program: it leaves the zone
+        let release = transfer::drag_out(hwnd, &path, grouped);
+        clear_selection(None);
+        match release {
+            Ok(transfer::Release::Desktop) if !grouped => {
+                if desktop::is_bin(&path) {
+                    if with(hwnd, |a| a.cfg.options.recycle_bin) == Some(true) {
+                        settings::handle(hwnd, 36);
+                    }
+                } else if let Some(folder) = desktop::user_folder() {
+                    transfer::move_out(path, folder);
+                } else {
+                    log("Cannot find the user's Desktop folder");
+                }
+            }
+            // A grouped desktop file stays in place and only needs to become visible again.
             Ok(transfer::Release::Desktop | transfer::Release::Elsewhere) => {
                 with(hwnd, |a| {
                     a.release(&path);
@@ -1285,6 +1339,7 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
             return LRESULT(1);
         }
         WM_LBUTTONDOWN => {
+            clear_selection(Some(hwnd));
             let h = hit(hwnd, point(lp));
             // where the button went down, not where a quick pointer is by now
             let from = point(LPARAM(GetMessagePos() as isize));
@@ -1354,7 +1409,10 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
                 open(&p, d);
             }
         }
-        WM_RBUTTONUP => menu(hwnd, point(lp)),
+        WM_RBUTTONUP => context_menu(hwnd, point(lp)),
+        WM_INITMENUPOPUP | WM_DRAWITEM | WM_MEASUREITEM | WM_MENUCHAR => {
+            return shell_menu::Handler::forward(hwnd, msg, wp, lp).unwrap_or_else(|| DefWindowProcW(hwnd, msg, wp, lp));
+        }
         WM_MOUSELEAVE => {
             with(hwnd, |a| {
                 a.wait = false;
@@ -1440,7 +1498,16 @@ fn stir_all() {
 }
 
 /// The front window changed, or a window was minimized or restored: rustyfiles may be about to raise or lower its desktop.
-unsafe extern "system" fn on_event(_: HWINEVENTHOOK, _: u32, _: HWND, _: i32, _: i32, _: u32, _: u32) {
+unsafe extern "system" fn on_event(_: HWINEVENTHOOK, event: u32, hwnd: HWND, _: i32, _: i32, _: u32, _: u32) {
+    if (EVENT_OBJECT_SELECTION..=EVENT_OBJECT_SELECTIONWITHIN).contains(&event) {
+        if zorder::desktop_window(hwnd) {
+            clear_selection(None);
+        }
+        return;
+    }
+    if event == EVENT_SYSTEM_FOREGROUND {
+        clear_selection(None);
+    }
     for h in windows() {
         with(h, |a| a.settle = 15);
         SetTimer(h, TIMER_SETTLE, 80, None);
@@ -1494,6 +1561,7 @@ fn create(cfg: Zone) -> Result<HWND, String> {
             wait: false,
             linger: 8,
             menu: false,
+            shell_handler: None,
             edit: None,
         };
         ZONES.with(|z| z.borrow_mut().push(app));
@@ -1604,6 +1672,7 @@ fn run() -> Result<(), String> {
         }
         for (a, b) in [
             (EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND),
+            (EVENT_OBJECT_SELECTION, EVENT_OBJECT_SELECTIONWITHIN),
             (EVENT_SYSTEM_MINIMIZESTART, EVENT_SYSTEM_MINIMIZEEND),
             (EVENT_SYSTEM_MOVESIZEEND, EVENT_SYSTEM_MOVESIZEEND),
         ] {

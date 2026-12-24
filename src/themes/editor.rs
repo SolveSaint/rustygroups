@@ -52,7 +52,7 @@ fn parse_color(text: &str) -> Result<Option<u32>, &'static str> {
 fn template(require_name: bool) -> Vec<u32> {
     let flags = WS_POPUP.0 | WS_CAPTION.0 | WS_SYSMENU.0 | DS_CENTER as u32 | DS_SETFONT as u32;
     let mut words = vec![flags as u16, (flags >> 16) as u16, 0, 0, 0, 0, 0, 292, 282, 0, 0];
-    words.extend(wide(if require_name { "Save as theme" } else { "Customize group colors" }));
+    words.extend(wide(if require_name { "Save as theme" } else { "Edit colors" }));
     words.push(9);
     words.extend(wide("Segoe UI"));
     let mut add = |class: u16, id: u16, style: u32, x: u16, y: u16, w: u16, h: u16, title: &str| {
@@ -78,7 +78,7 @@ fn template(require_name: bool) -> Vec<u32> {
     }
     add(STATIC, 0xffff, 0, 152, 176, 128, 10, "Background opacity (%)");
     add(EDIT, OPACITY, field | ES_NUMBER as u32, 152, 187, 62, 14, "");
-    add(STATIC, 0xffff, 0, 11, 210, 270, 10, if require_name { "Theme name" } else { "Save as theme (optional)" });
+    add(STATIC, 0xffff, 0, 11, 210, 270, 10, if require_name { "Theme name" } else { "Theme name (optional)" });
     add(EDIT, NAME, field, 11, 221, 269, 15, "");
     add(
         STATIC,
