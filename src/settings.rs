@@ -42,12 +42,12 @@ fn numbers(m: HMENU, name: &str, base: usize, values: &[i32], value: Option<i32>
 }
 pub fn append(m: HMENU, z: &Zone, library: &themes::Library) {
     let o = &z.options;
-    check(m, 20, t("Lock group", "Blochează grupul"), o.locked);
+    check(m, 20, t("Lock zone", "Blochează zona"), o.locked);
     submenu(m, "Settings", |s| {
         submenu(s, t("Snap to", "Aliniere la"), |p| {
             check(p, 60, t("Taskbar", "Bara de activități"), !o.no_snap_taskbar);
             check(p, 61, t("Screen edges", "Marginile ecranului"), !o.no_snap_screen);
-            check(p, 62, t("Other groups", "Alte grupuri"), !o.no_snap_groups);
+            check(p, 62, t("Other zones", "Alte zone"), !o.no_snap_groups);
         });
         submenu(s, "Title bar", |p| {
             check(p, 21, "Top", !o.bottom);
@@ -69,6 +69,7 @@ pub fn append(m: HMENU, z: &Zone, library: &themes::Library) {
             if o.view != View::Icons {
                 let auto = if o.view == View::List { o.list_width.is_none() } else { o.manual_details.is_none() };
                 check(p, 63, "Auto-fit columns", auto);
+                check(p, 67, t("Alternating rows", "Rânduri alternante"), o.alternating_rows);
             }
             if o.view == View::Icons {
                 check(p, 34, "Manual layout", o.grid);
@@ -117,7 +118,7 @@ pub fn append(m: HMENU, z: &Zone, library: &themes::Library) {
         submenu(s, "Icons && text", |s| {
             numbers(s, "Icon size", 1000, ICONS, o.icon);
             numbers(s, "Spacing", 1020, GAPS, o.gap);
-            numbers(s, t("Padding (all groups)", "Margini (toate grupurile)"), PADDING_MENU, PADDING, config::vertical_padding());
+            numbers(s, t("Padding (all zones)", "Margini (toate zonele)"), PADDING_MENU, PADDING, config::vertical_padding());
             check(s, 38, t("Desktop labels", "Etichete desktop"), o.desktop_labels);
             submenu(s, "Font", |p| {
                 check(p, 1060, "Follow RustyFiles", o.font.is_none());
@@ -163,6 +164,7 @@ fn change(z: &mut Zone, id: usize) {
         }
         34 => o.grid = !o.grid,
         35 => o.positions.clear(),
+        67 => o.alternating_rows = !o.alternating_rows,
         64 => o.collapse_down = None,
         65 | 66 => o.collapse_down = Some(id == 66),
         37 => o.square_corners = !o.square_corners,
@@ -214,7 +216,7 @@ pub fn handle(hwnd: HWND, id: usize) -> bool {
         return true;
     }
     let icon = DESKTOP_ICONS.into_iter().find(|entry| entry.0 == id);
-    if icon.is_none() && !(20..=38).contains(&id) && !(50..=57).contains(&id) && !(60..=66).contains(&id) && !(1000..=1300).contains(&id) {
+    if icon.is_none() && !(20..=38).contains(&id) && !(50..=57).contains(&id) && !(60..=67).contains(&id) && !(1000..=1300).contains(&id) {
         return false;
     }
     with(hwnd, |a| {
@@ -242,7 +244,7 @@ pub fn handle(hwnd: HWND, id: usize) -> bool {
             a.cfg.options.sort_items(&mut a.items)
         }
         a.hover = None;
-        a.selected = None;
+        a.selected.clear();
         a.press = None;
         if (24..=33).contains(&id) {
             a.scroll = 0;
@@ -297,7 +299,7 @@ fn layout_menu(hwnd: HWND, id: usize) -> Result<(), String> {
         layouts::restore(&file)?
     };
     let question = format!(
-        "Replace the current layout with {} groups?\n\nA backup will be saved first. Portals and your files will be left alone.",
+        "Replace the current layout with {} zones?\n\nA backup will be saved first. Portals and your files will be left alone.",
         zones.len()
     );
     if message(hwnd, &question, MB_YESNO | MB_DEFBUTTON2 | MB_ICONQUESTION) != IDYES {

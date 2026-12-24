@@ -43,9 +43,9 @@ fn put(key: &str, name: &str, value: &str) -> windows::core::Result<()> {
 
 fn register(exe: &Path) -> windows::core::Result<()> {
     let program = format!("\"{}\"", exe.display());
-    put(&format!(r"{VERB}\command"), "", &format!("{program} --new-group"))?;
+    put(&format!(r"{VERB}\command"), "", &format!("{program} --new-zone"))?;
     put(VERB, "Icon", &format!("{program},0"))?;
-    put(VERB, "", t("New group", "Grup nou"))
+    put(VERB, "", t("RustyGroups - New zone", "RustyGroups - Zonă nouă"))
 }
 
 fn remove() -> windows::core::Result<()> {
@@ -114,8 +114,8 @@ mod tests {
             }
             assert!(installed(&exe));
             register(&exe).unwrap();
-            assert_eq!(value(&key).unwrap(), format!("\"{}\" --new-group", exe.display()));
-            assert!(value(VERB).is_some());
+            assert_eq!(value(&key).unwrap(), format!("\"{}\" --new-zone", exe.display()));
+            assert_eq!(value(VERB).unwrap(), t("RustyGroups - New zone", "RustyGroups - Zonă nouă"));
             previous = Some(exe);
         }
         remove().unwrap();

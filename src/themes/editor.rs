@@ -88,7 +88,7 @@ fn template(require_name: bool) -> Vec<u32> {
         239,
         270,
         11,
-        if require_name { "Saves a reusable copy and applies it to this group." } else { "Leave blank to change only this group." },
+        if require_name { "Saves a reusable copy and applies it to this zone." } else { "Leave blank to change only this zone." },
     );
     add(BUTTON, 1, tab | BS_DEFPUSHBUTTON as u32, 139, 256, 75, 17, if require_name { "Save and apply" } else { "Apply" });
     add(BUTTON, 2, tab, 219, 256, 61, 17, "Cancel");
@@ -194,7 +194,7 @@ unsafe extern "system" fn dialog_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
                         && !save(&dir(), value.clone(), |old| {
                             message(
                                 h,
-                                &format!("Replace your saved theme “{old}”? Other groups keep their current colors."),
+                                &format!("Replace your saved theme “{old}”? Other zones keep their current colors."),
                                 MB_YESNO | MB_DEFBUTTON2 | MB_ICONQUESTION,
                             ) == IDYES
                         })?

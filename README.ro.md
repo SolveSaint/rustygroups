@@ -10,14 +10,17 @@ rustyfiles (sau de Explorer) și sub toate celelalte ferestre, inclusiv după Wi
 
 ## Folosire
 
-- După pornirea extensiei instalate, fă clic dreapta pe un loc liber de pe desktopul Windows și alege **Grup nou**. În Windows 11, comanda poate fi în **Afișați mai multe opțiuni**. Grupul se creează pe acel monitor și îi poți da imediat un nume. Dezinstalarea elimină comanda.
-- Clic dreapta pe un element pentru meniul Windows sau pe bara de titlu pentru comenzile grupului.
-- Selectează un element și apasă **Delete** pentru a-l muta în Coșul de reciclare. Ștergerea unei scurtături păstrează fișierul original. O pictogramă de sistem este doar eliminată din grup.
-- Selectarea unui element din grup anulează selecția de pe desktop. Un clic pe desktop, chiar și pe un loc liber, sau în alt grup anulează selecția din grupul anterior.
+- După pornirea extensiei instalate, fă clic dreapta pe un loc liber de pe desktopul Windows și alege **RustyGroups - Zonă nouă**. În Windows 11, comanda poate fi în **Afișați mai multe opțiuni**. Zona se creează pe acel monitor și îi poți da imediat un nume. Dezinstalarea elimină comanda.
+- Clic dreapta pe un element pentru meniul Windows sau pe bara de titlu pentru comenzile zonei.
+- Clic pe un element sau pe spațiul liber din zonă. **Ctrl+A** selectează tot, **Ctrl+clic** schimbă selecția individuală, iar **Ctrl+C**, **Ctrl+X** și **Ctrl+V** copiază, decupează și lipesc fișiere. Lipirea se face în folderul afișat sau, pentru zonele de pe desktop, pe desktop și în zona aleasă. Pictogramele de sistem sunt excluse din transferuri.
+- **F2** redenumește un singur fișier, folder sau o scurtătură. **Enter** confirmă, **Esc** anulează. Scurtătura își păstrează extensia și destinația.
+- În vizualizarea listă sau detalii, opțiunea **Rânduri alternante** din meniul de vizualizare colorează discret fiecare al doilea rând din zonă.
+- Selectează un element și apasă **Delete** pentru a-l muta în Coșul de reciclare. Ștergerea unei scurtături păstrează fișierul original. O pictogramă de sistem este doar eliminată din zonă.
+- Selectarea unui element din zonă anulează selecția de pe desktop. Un clic pe desktop, chiar și pe un loc liber, sau în altă zonă anulează selecția din zona anterioară.
 - Trage de titlu pentru a muta zona sau de margini pentru a o redimensiona. Toate cele patru laturi se pot alinia fără spații.
-  În **Settings → Aliniere la** poți activa separat **Bara de activități**, **Marginile ecranului** și **Alte grupuri**.
-  Toate trei sunt active implicit. Trage mai departe pentru a desprinde zona. Pentru a fixa poziția și dimensiunea, fă clic dreapta pe titlu și alege **Blochează grupul**.
-- **Settings → Icons & text → Margini (toate grupurile)** reglează spațiul deasupra primului rând și sub ultimul rând pentru grupurile existente și cele noi. **Default** restabilește aspectul inițial.
+  În **Settings → Aliniere la** poți activa separat **Bara de activități**, **Marginile ecranului** și **Alte zone**.
+  Toate trei sunt active implicit. Trage mai departe pentru a desprinde zona. Pentru a fixa poziția și dimensiunea, fă clic dreapta pe titlu și alege **Blochează zona**.
+- **Settings → Icons & text → Margini (toate zonele)** reglează spațiul deasupra primului rând și sub ultimul rând pentru zonele existente și cele noi. **Default** restabilește aspectul inițial.
 - Activează **Settings → Icons & text → Etichete desktop** pentru a folosi fontul și dimensiunea textului de pe desktop în toate cele trei moduri de afișare. Dezactivează opțiunea pentru a reveni la setările manuale.
 - În **Icons & text** poți alege dimensiunea pictogramelor, spațierea, fontul și dimensiunea etichetelor pentru toată zona. În **Title bar** poți schimba poziția, alinierea și dimensiunea titlului.
 - **Settings → Title bar** poziționează titlul sus sau jos. Cu dublu clic pe titlu, zona se restrânge sau se extinde.
@@ -27,7 +30,7 @@ rustyfiles (sau de Explorer) și sub toate celelalte ferestre, inclusiv după Wi
 - Trage de separatorul dintre coloane în listă sau în antetul detaliilor, chiar și într-o zonă blocată. Dublu clic pe separator sau **Auto-fit columns** restabilește lățimea automată. Fiecare zonă reține lățimile separat pentru listă și detalii.
 - **Ordine:** trage iconița în alt loc din zonă; o linie albastră arată unde ajunge. La fel când vine de pe desktop sau din altă zonă.
   Într-un folder poți alege sortarea automată din **Sort by**. Pentru poziții fixe și spații libere, activează **Manual layout**.
-- **Settings → Pictograme desktop** afișează separat în fiecare grup Acest PC, Fișierele utilizatorului, Rețea, Coș de reciclare și Panou de control. Adăugarea de aici păstrează vizibilitatea pe desktop. Eliminarea unei pictograme mutate prin **Adaugă de pe desktop** o readuce pe desktop. Coșul de reciclare își actualizează automat pictograma.
+- **Settings → Pictograme desktop** afișează separat în fiecare zonă Acest PC, Fișierele utilizatorului, Rețea, Coș de reciclare și Panou de control. Adăugarea de aici păstrează vizibilitatea pe desktop. Eliminarea unei pictograme mutate prin **Adaugă de pe desktop** o readuce pe desktop. Coșul de reciclare își actualizează automat pictograma.
 - **Layouts:** salvează sau restaurează configurația zonelor ori importă setările din Portals. Fiecare filă devine o zonă separată.
 - **Adăugare:** trage iconițe de pe desktop în zonă. Fișierele **rămân în folderul Desktop**; zona doar le ascunde de pe desktop
   (atributele „ascuns” și „sistem”), ca să nu apară de două ori.
@@ -38,10 +41,10 @@ rustyfiles (sau de Explorer) și sub toate celelalte ferestre, inclusiv după Wi
 - Alege **Settings → Teme** pentru a încerca Ember, High Tide, Iris sau Linen. Temele incluse păstrează opacitatea zonei. **Follow RustyFiles** restabilește culorile și materialul aplicației.
 - În **Edit colors…** alege culori sau scrie coduri hexazecimale. Dacă lași numele gol, modifici doar zona curentă. **Save as…** salvează culorile și opacitatea în **My themes**, pentru a le putea folosi și în alte zone.
 - Temele incluse sunt protejate. Înlocuirea sau ștergerea unei teme proprii cere confirmare. Zonele existente își păstrează aspectul. Temele proprii se află în `themes.json`, lângă `config.json`.
-- Trage o pictogramă din grup înapoi pe desktop. Dacă grupul afișează un folder, elementul se mută pe desktop. Ține apăsat Ctrl pentru copiere. Mutarea unei scurtături păstrează fișierul original la locul lui.
+- Trage o pictogramă din zonă înapoi pe desktop. Dacă zona afișează un folder, elementul se mută pe desktop. Ține apăsat Ctrl pentru copiere. Mutarea unei scurtături păstrează fișierul original la locul lui.
 - **Deschidere:** dublu clic. Folderele se deschid în rustyfiles.
-- **Mai multe zone:** clic dreapta pe bara de titlu › Grup nou. Fiecare are numele, poziția, opacitatea și modul ei. O iconiță se trage
-  direct dintr-o zonă în alta. Clic dreapta › Șterge grupul readuce fișierele ei pe desktop; ultima zonă nu se poate șterge.
+- **Mai multe zone:** clic dreapta pe bara de titlu › Zonă nouă. Fiecare are numele, poziția, opacitatea și modul ei. O iconiță se trage
+  direct dintr-o zonă în alta. Clic dreapta › Șterge zona readuce fișierele ei pe desktop; ultima zonă nu se poate șterge.
 - **Pornire automată:** clic dreapta › Pornește odată cu Windows. Oprită de la început; la dezinstalare se șterge singură.
 - **Aspectul:** zonele urmează rustyfiles din mers: tema și culorile, accentul, materialul ferestrelor (Mica, Mica Alt, Acrylic, Solid, HyperGlass), fontul și mărimea textului. Fără fișierul de aspect
   al rustyfiles urmează tema și accentul din Windows. Opacitatea fiecărei zone rămâne a ta.

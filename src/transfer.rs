@@ -120,33 +120,37 @@ impl IDropTarget_Impl for Target_Impl {
 
 unsafe fn paths_of(d: &IDataObject) -> Vec<PathBuf> {
     let Ok(mut medium) = d.GetData(&hdrop()) else { return Vec::new() };
-    let h = HDROP(medium.u.hGlobal.0);
-    let out = (0..DragQueryFileW(h, u32::MAX, None))
+    let out = drop_paths(HDROP(medium.u.hGlobal.0));
+    ReleaseStgMedium(&mut medium);
+    out
+}
+
+pub(super) unsafe fn drop_paths(h: HDROP) -> Vec<PathBuf> {
+    (0..DragQueryFileW(h, u32::MAX, None))
         .map(|i| {
             let mut buf = vec![0u16; DragQueryFileW(h, i, None) as usize + 1];
             let n = DragQueryFileW(h, i, Some(&mut buf)) as usize;
             PathBuf::from(std::ffi::OsString::from_wide(&buf[..n]))
         })
-        .collect();
-    ReleaseStgMedium(&mut medium);
-    out
+        .collect()
 }
 
 /// Delete the shell item itself, including the .lnk rather than its target.
 /// Let Windows ask before any operation that cannot go to the Recycle Bin.
-pub fn recycle(owner: HWND, path: &std::path::Path) -> Result<bool> {
-    if crate::desktop::is_system(path) || !path.is_absolute() {
+pub fn recycle(owner: HWND, paths: &[PathBuf]) -> Result<bool> {
+    if paths.is_empty() || paths.iter().any(|path| crate::desktop::is_system(path) || !path.is_absolute()) {
         return Ok(false);
     }
     unsafe {
         let op: IFileOperation = CoCreateInstance(&FileOperation, None, CLSCTX_ALL)?;
         op.SetOwnerWindow(owner)?;
         op.SetOperationFlags(FOFX_RECYCLEONDELETE | FOFX_ADDUNDORECORD | FOF_WANTNUKEWARNING)?;
-        let item: IShellItem = SHCreateItemFromParsingName(PCWSTR(wide(path).as_ptr()), None)?;
-        op.DeleteItem(&item, None)?;
+        for path in paths {
+            let item: IShellItem = SHCreateItemFromParsingName(PCWSTR(wide(path).as_ptr()), None)?;
+            op.DeleteItem(&item, None)?;
+        }
         op.PerformOperations()?;
-        Ok(!op.GetAnyOperationsAborted()?.as_bool()
-            && matches!(std::fs::symlink_metadata(path), Err(e) if e.kind() == std::io::ErrorKind::NotFound))
+        Ok(!op.GetAnyOperationsAborted()?.as_bool())
     }
 }
 

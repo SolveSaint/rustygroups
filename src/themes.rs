@@ -1,5 +1,5 @@
 //! A zone owns its colors. Presets are immutable, and saved themes are
-//! snapshots, so editing one group never changes another group's appearance.
+//! snapshots, so editing one zone never changes another zone's appearance.
 use super::*;
 use serde::{Deserialize, Serialize};
 use settings::{check, message, submenu};
@@ -279,7 +279,7 @@ pub(super) fn handle(hwnd: HWND, id: usize, library: &Library) -> bool {
     } else if let Some(s) = selected(DELETE) {
         if message(
             hwnd,
-            &format!("Delete “{}” from My themes? Groups using it will keep their colors.", s.name),
+            &format!("Delete “{}” from My themes? Zones using it will keep their colors.", s.name),
             MB_YESNO | MB_DEFBUTTON2 | MB_ICONQUESTION,
         ) == IDYES
         {

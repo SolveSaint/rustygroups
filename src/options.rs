@@ -38,6 +38,8 @@ pub struct Options {
     pub no_snap_screen: bool,
     pub no_snap_groups: bool,
     pub view: View,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub alternating_rows: bool,
     pub sort: Sort,
     pub descending: bool,
     pub grid: bool,
@@ -122,6 +124,16 @@ impl Options {
         }
         cells[i] = to;
         self.positions = items.iter().zip(cells).map(|(v, n)| (key(&v.path), [n % cols, n / cols])).collect();
+    }
+    pub fn renamed(&mut self, old: &Path, new: &Path) {
+        if let Some(pos) = self.positions.remove(&key(old)) {
+            self.positions.insert(key(new), pos);
+        }
+        for p in &mut self.order {
+            if crate::config::same(p, old) {
+                *p = new.to_owned();
+            }
+        }
     }
     pub fn styled(&self, base: &Look) -> Look {
         let mut l = base.clone();

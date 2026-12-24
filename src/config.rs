@@ -112,9 +112,9 @@ pub fn place(members: &mut Vec<Member>, path: &Path, before: Option<&Path>) {
     }
 }
 
-/// "Group 1", "Group 2" ...: the first that is free.
+/// "Zone 1", "Zone 2" ...: the first that is free.
 pub fn new_title(taken: &[String]) -> String {
-    (1..).map(|n| format!("{} {n}", lang::t("Group", "Grup"))).find(|t| !taken.contains(t)).unwrap_or_default()
+    (1..).map(|n| format!("{} {n}", lang::t("Zone", "Zona"))).find(|t| !taken.contains(t)).unwrap_or_default()
 }
 
 pub fn fresh(title: String, r: Rect) -> Zone {
@@ -123,7 +123,7 @@ pub fn fresh(title: String, r: Rect) -> Zone {
     z
 }
 
-// A profile preference shared by open groups and groups created later.
+// A profile preference shared by open zones and zones created later.
 // Leave it unset for existing layouts and new installations.
 thread_local! {
     static VERTICAL_PADDING: std::cell::Cell<Option<i32>> = const { std::cell::Cell::new(None) };
@@ -272,8 +272,8 @@ mod tests {
 
     #[test]
     fn a_new_zone_takes_the_first_free_name() {
-        assert_eq!(new_title(&["Games".into(), "Zone 1".into()]), "Group 1");
-        assert_eq!(new_title(&["Group 1".into(), "Group 3".into()]), "Group 2");
+        assert_eq!(new_title(&["Games".into(), "Group 1".into()]), "Zone 1");
+        assert_eq!(new_title(&["Zone 1".into(), "Zone 3".into()]), "Zone 2");
     }
 
     #[test]

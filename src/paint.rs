@@ -32,7 +32,7 @@ pub struct Scene<'a> {
     pub cells: &'a [usize],
     pub note: Option<&'a str>,
     pub hover: Option<usize>,
-    pub selected: Option<usize>,
+    pub selected: &'a std::collections::BTreeSet<usize>,
     pub drop: bool,
     /// The line where a dragged item would go.
     pub mark: Option<Rect>,
@@ -299,6 +299,22 @@ fn shapes(c: &mut Canvas, s: &Scene) {
         }
     }
     c.h = l.end();
+    // Stripe by visual row, so adjacent columns line up even with an odd row
+    // count. Use the scrolled cell position and draw underneath selection.
+    if s.options.alternating_rows && l.view != View::Icons {
+        let rows = l.count.div_ceil(l.cols().max(1) as usize);
+        for i in (1..rows).step_by(2) {
+            let cell = l.cell(i);
+            if cell.y >= l.end() {
+                break;
+            }
+            if cell.y + cell.h > l.top() {
+                let last_col = (l.count - 1 - i) / rows;
+                let r = Rect { w: cell.w * (last_col as i32 + 1), ..cell };
+                c.round(r, 0., s.look.text.rgb, 0.075 * content, l.top());
+            }
+        }
+    }
     if l.view == View::List {
         for i in 0..l.cols() {
             let r = Rect { x: l.divider_x(i) - 1, y: l.top() + l.px(3), w: l.px(1).max(1), h: l.end() - l.top() - l.px(6) };
@@ -307,9 +323,15 @@ fn shapes(c: &mut Canvas, s: &Scene) {
     }
     // Paint both backgrounds before any icons. A desktop-sized highlight may extend past a compact cell.
     let cell_for = |i| l.cell(s.cells.get(i).copied().unwrap_or(i));
-    for (index, ink, min_alpha) in [(s.hover.filter(|i| Some(*i) != s.selected), s.look.hover, 0.1), (s.selected, s.look.selection, 0.2)] {
-        let Some(i) = index.filter(|i| *i < s.items.len()) else { continue };
+    let hover = s.hover.filter(|i| !s.selected.contains(i)).map(|i| (i, s.look.hover, 0.1));
+    for (i, ink, min_alpha) in hover.into_iter().chain(s.selected.iter().map(|&i| (i, s.look.selection, 0.2))) {
+        if i >= s.items.len() {
+            continue;
+        }
         let cell = cell_for(i);
+        if cell.y + cell.h <= l.top() || cell.y >= l.end() {
+            continue;
+        }
         let (r, radius) = if l.view == View::Icons {
             let spacing = unsafe { GetSystemMetricsForDpi(SM_CXICONSPACING, l.px(96) as u32) };
             (l.icon_highlight(cell, spacing), l.px(3))
@@ -543,7 +565,7 @@ mod tests {
                             cells: &[],
                             note: None,
                             hover: None,
-                            selected: None,
+                            selected: &Default::default(),
                             drop: false,
                             mark: None,
                         };
@@ -627,7 +649,7 @@ mod tests {
                 cells: &[],
                 note: None,
                 hover: None,
-                selected: None,
+                selected: &Default::default(),
                 drop: false,
                 mark: None,
             };
@@ -658,6 +680,76 @@ mod tests {
         let first = render(vr, Rect { w: related.x, ..area }, &[related]);
         let second = render(related, Rect { x: related.x, ..area }, &[vr]);
         assert_eq!([first(227, 15), second(0, 15)], [fill, stroke]);
+    }
+
+    #[test]
+    fn alternating_rows_follow_scroll_and_line_up_across_columns() {
+        let look = crate::look::now();
+        for view in [View::List, View::Details, View::Icons] {
+            let mut layout = Layout {
+                columns: [145, 75, 150],
+                name_width: 95,
+                desktop_line: None,
+                vertical_padding: None,
+                manual: None,
+                column_height: 20,
+                bottom: false,
+                locked: true,
+                view,
+                gap: None,
+                custom_width: None,
+                header: Some(30),
+                w: 900,
+                h: 215,
+                scale: 1.,
+                icon: 32,
+                text: 100,
+                count: 41,
+                scroll: 0,
+            };
+            let render = |l: Layout, alternating_rows| {
+                let options = Options { view, alternating_rows, ..Default::default() };
+                let scene = Scene {
+                    at: (0, 0),
+                    joins: &Contacts::default(),
+                    options: &options,
+                    opacity: 1.,
+                    material: false,
+                    seen: 1.,
+                    content: 1.,
+                    layout: l,
+                    look: &look,
+                    title: "",
+                    items: &[],
+                    cells: &[],
+                    note: None,
+                    hover: None,
+                    selected: &Default::default(),
+                    drop: false,
+                    mark: None,
+                };
+                let mut pixels = vec![0; (l.w * l.h) as usize];
+                shapes(&mut Canvas { w: l.w, h: l.h, px: &mut pixels }, &scene);
+                pixels
+            };
+            assert!(layout.cols() >= 2);
+            for scroll in [0, layout.cell_h()] {
+                layout.scroll = scroll;
+                let plain = render(layout, false);
+                let striped = render(layout, true);
+                if view == View::Icons {
+                    assert!(plain == striped);
+                    continue;
+                }
+                let cell = layout.cell(1);
+                let at = |x, y| (y * layout.w + x) as usize;
+                for x in [cell.x + 8, cell.x + cell.w + 8] {
+                    for (y, changed) in [(layout.top() - 1, false), (cell.y + cell.h / 2, true), (cell.y + cell.h + cell.h / 2, false)] {
+                        assert_eq!(plain[at(x, y)] != striped[at(x, y)], changed, "{view:?}, {x},{y}, scroll {scroll}");
+                    }
+                }
+            }
+        }
     }
 
     #[test]

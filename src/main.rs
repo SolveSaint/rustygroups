@@ -1,6 +1,6 @@
 //! RustyGroups: named zones on the desktop that group its files or show a folder. An add-on for rustyfiles (a program of its own).
 //!
-//! A second start reveals the groups. `--new-group` creates one. `--quit` and `--uninstall` end the app.
+//! A second start reveals the zones. `--new-zone` creates one. `--quit` and `--uninstall` end the app.
 #![windows_subsystem = "windows"]
 
 mod anim;
@@ -18,6 +18,7 @@ mod options;
 mod paint;
 mod settings;
 mod shell_menu;
+mod shortcuts;
 mod themes;
 mod transfer;
 #[cfg(test)]
@@ -79,7 +80,7 @@ const TIMER_LOOK: usize = 5;
 const TIMER_REST: usize = 6;
 /// Glass at rest looks at the screen again: another wallpaper, say, comes without an event we could count on.
 const TIMER_FRESH: usize = 7;
-/// Only the selected group checks for desktop clicks that produce no shell selection event.
+/// Only the selected zone checks for desktop clicks that produce no shell selection event.
 const TIMER_SELECTION: usize = 8;
 /// Long enough for the engine to start and for windows to finish opening and closing.
 const REST_AFTER: u32 = 2500;
@@ -121,8 +122,8 @@ struct App {
     cells: Vec<usize>,
     note: Option<String>,
     hover: Option<usize>,
-    selected: Option<usize>,
-    deleting: Option<PathBuf>,
+    selected: std::collections::BTreeSet<usize>,
+    transferring: Vec<PathBuf>,
     drop: bool,
     /// Where the dragged item would go.
     mark: Option<Rect>,
@@ -144,6 +145,7 @@ struct App {
     shell_handler: Option<Rc<shell_menu::Handler>>,
     /// The name box, while it is open.
     edit: Option<HWND>,
+    edit_path: Option<PathBuf>,
 }
 
 /// What is written to the file. Kept apart from the zones' states, so that one zone can save while it is being changed.
@@ -257,7 +259,8 @@ impl App {
         }
         let members = &self.cfg.members;
         self.items.sort_by_key(|i| members.iter().position(|m| m.path == i.path));
-        (self.hover, self.selected) = (None, None);
+        self.hover = None;
+        self.selected.clear();
     }
     /// Its height when the pointer is away.
     fn rest(&self, scale: f32) -> i32 {
@@ -334,7 +337,7 @@ impl App {
                 cells: &self.cells,
                 note: self.note.as_deref().or(empty),
                 hover: self.hover,
-                selected: self.selected,
+                selected: &self.selected,
                 drop: self.drop,
                 mark: self.mark,
             },
@@ -379,7 +382,7 @@ impl App {
         let folders = desktop::folders();
         let mut todo = Vec::new();
         for m in &mut self.cfg.members {
-            if m.display_only || self.deleting.as_ref() == Some(&m.path) || !desktop::is_on(&m.path, &folders) {
+            if m.display_only || self.transferring.contains(&m.path) || !desktop::is_on(&m.path, &folders) {
                 continue;
             }
             if desktop::is_hidden(&m.path) == Some(false) {
@@ -454,8 +457,8 @@ fn conceal_and_tell(hwnd: HWND) {
                 format!(
                 "{names}\n\nIt is on the desktop all users share, and Windows does not let you hide it there without the consent of the \
                  administrator.\n\nAsk for it now? It is given once and only lets you change the attributes of this shortcut (such as \
-                 \"hidden\"). While it is in a group, no user sees the shortcut on the desktop.\n\n\
-                 If you choose No, it shows in the group and on the desktop."
+                 \"hidden\"). While it is in a zone, no user sees the shortcut on the desktop.\n\n\
+                 If you choose No, it shows in the zone and on the desktop."
             )
             };
             let ask = wide(ask);
@@ -474,7 +477,7 @@ fn conceal_and_tell(hwnd: HWND) {
                 fail(&format!(
                     "{names}\n\n{}",
                     t(
-                        "The consent was not given. It stays in the group and on the desktop.",
+                        "The consent was not given. It stays in the zone and on the desktop.",
                         "Acordul nu a fost dat. Rămâne și în zonă, și pe desktop."
                     )
                 ));
@@ -542,17 +545,33 @@ fn track(hwnd: HWND) {
     }
 }
 
-/// The box for a new name, over the title. A window of its own: a zone drawn with per-pixel transparency shows no child windows.
 fn rename(hwnd: HWND) {
+    begin_edit(hwnd, None);
+}
+
+/// Use a separate edit window because the layered panel cannot display children.
+fn begin_edit(hwnd: HWND, item: Option<(PathBuf, Rect)>) {
     let s = scale(hwnd);
     let px = |v: i32| (v as f32 * s).round() as i32;
     let Some((r, l, title)) = with(hwnd, |a| (a.visible(s), a.layout(s), a.cfg.title.clone())) else { return };
     let face = wide(&look::now().font);
-    let text = wide(title);
+    let (text, selection) = match &item {
+        Some((path, _)) => shortcuts::edit_name(path),
+        None => (title, -1),
+    };
+    let text = wide(text);
     unsafe {
         let style = WS_POPUP | WS_BORDER | WINDOW_STYLE(ES_AUTOHSCROLL as u32);
-        let (x, y, w, h) =
-            (r.x + px(8), r.y + if l.bottom { r.h - l.title_h() } else { 0 } + px(4), (r.w - px(16)).max(px(160)), l.title_h() - px(8));
+        let (x, y, w, h) = if let Some((_, cell)) = &item {
+            let icons = l.view == options::View::Icons;
+            let h = l.with_text(0, 13) + px(9);
+            let w = (if icons { px(165) } else { (l.column_widths()[0] - l.label_left()).max(px(140)) }).min(r.w);
+            let x = if icons { cell.x + (cell.w - w) / 2 } else { cell.x + l.label_left() };
+            let y = if icons { cell.y + l.icon() } else { cell.y + (cell.h - h) / 2 };
+            (r.x + x.clamp(0, r.w - w), r.y + y.clamp(l.top(), (l.end() - h).max(l.top())), w, h)
+        } else {
+            (r.x + px(8), r.y + if l.bottom { r.h - l.title_h() } else { 0 } + px(4), (r.w - px(16)).max(px(160)), l.title_h() - px(8))
+        };
         let Ok(e) =
             CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_TOPMOST, w!("EDIT"), PCWSTR(text.as_ptr()), style, x, y, w, h, None, None, None, None)
         else {
@@ -575,13 +594,18 @@ fn rename(hwnd: HWND) {
             PCWSTR(face.as_ptr()),
         );
         SendMessageW(e, WM_SETFONT, WPARAM(font.0 as usize), LPARAM(1));
-        SendMessageW(e, EM_LIMITTEXT, WPARAM(60), LPARAM(0));
+        SendMessageW(e, EM_LIMITTEXT, WPARAM(if item.is_some() { 255 } else { 60 }), LPARAM(0));
         let _ = SetWindowSubclass(e, Some(edit_proc), 1, hwnd.0 as usize);
-        with(hwnd, |a| a.edit = Some(e));
-        let _ = ShowWindow(e, SW_SHOW);
-        let _ = SetForegroundWindow(e);
-        let _ = SetFocus(e);
-        SendMessageW(e, EM_SETSEL, WPARAM(0), LPARAM(-1));
+        with(hwnd, |a| {
+            a.edit = Some(e);
+            a.edit_path = item.map(|(path, _)| path);
+        });
+        if !cfg!(test) {
+            let _ = ShowWindow(e, SW_SHOW);
+            let _ = SetForegroundWindow(e);
+            let _ = SetFocus(e);
+        }
+        SendMessageW(e, EM_SETSEL, WPARAM(0), LPARAM(selection));
     }
 }
 
@@ -611,13 +635,17 @@ unsafe extern "system" fn edit_proc(e: HWND, msg: u32, wp: WPARAM, lp: LPARAM, _
 }
 
 fn named(hwnd: HWND, keep: bool) {
-    let Some(e) = with(hwnd, |a| a.edit.take()).flatten() else { return };
+    let Some((e, path)) = with(hwnd, |a| Some((a.edit.take()?, a.edit_path.take()))).flatten() else { return };
     unsafe {
-        let mut buf = [0u16; 128];
+        let mut buf = [0u16; 256];
         let n = GetWindowTextW(e, &mut buf) as usize;
         let _ = DestroyWindow(e);
         let name = String::from_utf16_lossy(&buf[..n]).trim().to_string();
         if keep && !name.is_empty() {
+            if let Some(old) = path {
+                shortcuts::rename_item(hwnd, &old, &name);
+                return;
+            }
             with(hwnd, |a| {
                 a.cfg.title = name;
                 a.save();
@@ -692,12 +720,13 @@ fn entry(m: HMENU, flags: MENU_ITEM_FLAGS, id: usize, text: &str) {
     }
 }
 
-// Groups use WS_EX_NOACTIVATE, so a desktop click need not send WM_KILLFOCUS.
+// Zones use WS_EX_NOACTIVATE, so a desktop click need not send WM_KILLFOCUS.
 fn clear_selection(except: Option<HWND>) {
     for h in windows() {
         if Some(h) != except {
             with(h, |a| {
-                if !a.menu && a.selected.take().is_some() {
+                if !a.menu && !a.selected.is_empty() {
+                    a.selected.clear();
                     a.hover = None;
                     a.draw(h);
                 }
@@ -714,73 +743,13 @@ fn select_group_item(hwnd: HWND) {
         }
     }
     unsafe {
-        // The desktop panels normally stay inactive. Only an explicit item click
+        // The desktop panels normally stay inactive. Only an explicit content click
         // takes keyboard focus, never a hover, title drag, or background refresh.
         if !cfg!(test) {
             let _ = SetForegroundWindow(hwnd);
             let _ = SetFocus(hwnd);
         }
         SetTimer(hwnd, TIMER_SELECTION, 25, None);
-    }
-}
-
-fn delete_selected(hwnd: HWND) {
-    let Some((path, managed)) = with(hwnd, |a| {
-        if a.menu || a.edit.is_some() || a.press.is_some() || a.drop || a.collapsed() || a.ghost() || a.deleting.is_some() {
-            return None;
-        }
-        let path = a.items.get(a.selected?)?.path.clone();
-        let member = a.cfg.members.iter().find(|m| config::same(&m.path, &path));
-        if a.cfg.folder.is_none() && member.is_none() {
-            return None;
-        }
-        let managed = member.filter(|m| a.cfg.folder.is_none() && m.ours).map(|m| m.system);
-        a.selected = None;
-        a.hover = None;
-        a.deleting = Some(path.clone());
-        a.menu = true;
-        a.draw(hwnd);
-        Some((path, managed))
-    })
-    .flatten() else {
-        return;
-    };
-
-    // Shell dialogs can pump the message loop. Never hold the window borrow here.
-    // Restore the original attributes so a recovered desktop item will be visible.
-    let virtual_icon = desktop::is_system(&path);
-    let result = if virtual_icon {
-        Ok(true)
-    } else if managed.is_some_and(|system| !desktop::show(&path, system)) {
-        Err(windows::core::Error::from_win32())
-    } else {
-        transfer::recycle(hwnd, &path)
-    };
-    with(hwnd, |a| {
-        a.deleting = None;
-        a.menu = false;
-        if matches!(result, Ok(true)) {
-            if a.cfg.folder.is_none() {
-                if virtual_icon {
-                    a.release(&path);
-                } else {
-                    a.cfg.members.retain(|m| !config::same(&m.path, &path));
-                    a.save();
-                }
-            } else if virtual_icon {
-                a.cfg.options.set_icon(&path.to_string_lossy(), false);
-                a.save();
-            }
-        } else if managed.is_some() {
-            a.conceal();
-        }
-        a.watch(hwnd);
-        a.draw(hwnd);
-    });
-    if let Err(e) = result {
-        if e.code() != windows::core::HRESULT::from_win32(ERROR_CANCELLED.0) {
-            log(&format!("Delete item: {e}"));
-        }
     }
 }
 
@@ -796,7 +765,7 @@ fn context_menu(hwnd: HWND, at: POINT) {
             let Some(path) = with(hwnd, |a| {
                 let path = a.items.get(index)?.path.clone();
                 a.menu = true;
-                a.selected = Some(index);
+                a.selected = [index].into();
                 a.draw(hwnd);
                 Some(path)
             })
@@ -869,9 +838,9 @@ fn group_menu(hwnd: HWND) {
         let _ = AppendMenuW(m, MF_SEPARATOR, 0, None);
         entry(m, mark(autohide), MENU_HIDE, t("Auto-&hide", "&Ascundere automată"));
         let _ = AppendMenuW(m, MF_SEPARATOR, 0, None);
-        entry(m, MF_STRING, MENU_NEW, t("&New group", "Grup &nou"));
+        entry(m, MF_STRING, MENU_NEW, t("&New zone", "Zonă &nouă"));
         let last = if windows().len() < 2 { MF_GRAYED } else { MF_STRING };
-        entry(m, last, MENU_DELETE, t("D&elete group", "Ș&terge grupul"));
+        entry(m, last, MENU_DELETE, t("D&elete the zone", "Ș&terge zona"));
         let _ = AppendMenuW(m, MF_SEPARATOR, 0, None);
         if std::env::var_os("RUSTYGROUPS_CONFIG_DIR").is_none() {
             entry(m, mark(autostart::is_on()), MENU_START, t("Start with &Windows", "Pornește odată cu &Windows"));
@@ -916,7 +885,7 @@ fn group_menu(hwnd: HWND) {
                     a.cfg.options.order.clear();
                     a.cfg.options.sort = options::Sort::Name;
                     a.scroll = 0;
-                    a.selected = None;
+                    a.selected.clear();
                     a.save();
                     a.watch(hwnd);
                 });
@@ -969,7 +938,7 @@ fn titles() -> Vec<String> {
     ZONES.with(|z| z.borrow().iter().map(|a| a.cfg.title.clone()).collect())
 }
 
-/// The desktop command can come from a monitor that has no groups yet.
+/// The desktop command can come from a monitor that has no zones yet.
 fn desktop_group(at: POINT) {
     let monitor = unsafe { MonitorFromPoint(at, MONITOR_DEFAULTTONEAREST) };
     let (mut x, mut y) = (96, 96);
@@ -980,7 +949,7 @@ fn desktop_group(at: POINT) {
 fn new_group(work: Rect, s: f32) {
     let taken: Vec<Rect> = ZONES.with(|z| z.borrow().iter().map(|a| a.cfg.rect()).collect());
     if taken.len() >= layouts::MAX_GROUPS {
-        fail(t("The layout already has the maximum number of groups.", "Ai atins numărul maxim de grupuri."));
+        fail(t("The layout already has the maximum number of zones.", "Ai atins numărul maxim de zone."));
         return;
     }
     let px = |v: i32| (v as f32 * s) as i32;
@@ -1002,9 +971,9 @@ fn delete(hwnd: HWND) {
     };
     let sure = n == 0 || {
         let t = wide(if lang::romanian() {
-            format!("Ștergi grupul „{title}”?\n\nFișierele din grup ({n}) rămân pe desktop și redevin vizibile acolo.")
+            format!("Ștergi zona „{title}”?\n\nFișierele din ea ({n}) rămân pe desktop și redevin vizibile acolo.")
         } else {
-            format!("Delete group \"{title}\"?\n\nThe files in it ({n}) stay on the desktop and can be seen there again.")
+            format!("Delete the zone \"{title}\"?\n\nThe files in it ({n}) stay on the desktop and can be seen there again.")
         });
         unsafe { MessageBoxW(None, PCWSTR(t.as_ptr()), w!("RustyGroups"), MB_YESNO | MB_ICONQUESTION | MB_SETFOREGROUND) == IDYES }
     };
@@ -1230,7 +1199,7 @@ fn mouse_move(hwnd: HWND, p: POINT) {
                     if a.cfg.options.custom_grid() {
                         let cols = a.layout(scale(hwnd)).cols() as usize;
                         a.cfg.options.move_cell(&a.items, cols, &path, at);
-                        a.selected = None;
+                        a.selected.clear();
                         a.hover = None;
                         a.save();
                         a.draw(hwnd);
@@ -1238,7 +1207,7 @@ fn mouse_move(hwnd: HWND, p: POINT) {
                     }
                     if a.cfg.folder.is_some() {
                         a.cfg.options.reorder(&mut a.items, &path, at);
-                        a.selected = None;
+                        a.selected.clear();
                         a.hover = None;
                         a.save();
                         a.draw(hwnd);
@@ -1288,7 +1257,7 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
             return LRESULT(0);
         }
         WM_TIMER if wp.0 == TIMER_SELECTION => {
-            let Some((selected, busy)) = with(hwnd, |a| (a.selected.is_some(), a.menu || a.press.is_some())) else { return LRESULT(0) };
+            let Some((selected, busy)) = with(hwnd, |a| (!a.selected.is_empty(), a.menu || a.press.is_some())) else { return LRESULT(0) };
             if !selected {
                 let _ = KillTimer(hwnd, TIMER_SELECTION);
             } else if !busy
@@ -1384,20 +1353,23 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
             }
             return DefWindowProcW(hwnd, msg, wp, lp);
         }
-        // Keep title and background clicks inactive. select_group_item opts in for icons.
+        // Only clicks in the zone content opt into keyboard focus.
         WM_MOUSEACTIVATE => return LRESULT(MA_NOACTIVATE as isize),
         WM_KILLFOCUS => {
             with(hwnd, |a| {
-                if !a.menu && a.selected.take().is_some() {
+                if !a.menu && !a.selected.is_empty() {
+                    a.selected.clear();
                     a.hover = None;
                     a.draw(hwnd);
                 }
             });
         }
-        WM_KEYDOWN if wp.0 == VK_DELETE.0 as usize => {
-            let plain = [VK_SHIFT, VK_CONTROL, VK_MENU, VK_LWIN, VK_RWIN].iter().all(|key| GetKeyState(key.0 as i32) >= 0);
-            if plain && lp.0 & (1 << 30) == 0 && GetForegroundWindow() == hwnd && GetFocus() == hwnd {
-                delete_selected(hwnd);
+        WM_KEYDOWN => {
+            if lp.0 & (1 << 30) == 0 && GetForegroundWindow() == hwnd && GetFocus() == hwnd {
+                let down = |key: VIRTUAL_KEY| GetKeyState(key.0 as i32) < 0;
+                if ![VK_SHIFT, VK_MENU, VK_LWIN, VK_RWIN].into_iter().any(down) {
+                    shortcuts::key(hwnd, VIRTUAL_KEY(wp.0 as u16), down(VK_CONTROL));
+                }
             }
         }
         WM_LIST => {
@@ -1423,7 +1395,8 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
                     }
                 };
                 if !same {
-                    (a.hover, a.selected) = (None, None);
+                    a.hover = None;
+                    a.selected.clear();
                     if matches!(a.press, Some(Press::Item { .. })) {
                         a.press = None;
                     }
@@ -1521,7 +1494,7 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
             let h = hit(hwnd, point(lp));
             // where the button went down, not where a quick pointer is by now
             let from = point(LPARAM(GetMessagePos() as isize));
-            if matches!(h, Hit::Item(_)) {
+            if matches!(h, Hit::Item(_) | Hit::Empty) {
                 select_group_item(hwnd);
             }
             with(hwnd, |a| {
@@ -1557,7 +1530,16 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
                     }
                     Hit::Title | Hit::Edge(_) | Hit::Empty => None,
                 };
-                a.selected = if let Hit::Item(i) = h { Some(i) } else { None };
+                match h {
+                    Hit::Item(i) if GetKeyState(VK_CONTROL.0 as i32) < 0 => {
+                        if !a.selected.insert(i) {
+                            a.selected.remove(&i);
+                        }
+                    }
+                    Hit::Item(i) => a.selected = [i].into(),
+                    Hit::Scroll => {}
+                    _ => a.selected.clear(),
+                }
                 a.draw(hwnd);
             });
             SetCapture(hwnd);
@@ -1683,7 +1665,7 @@ unsafe extern "system" fn on_event(_: HWINEVENTHOOK, event: u32, hwnd: HWND, _: 
     if event == EVENT_SYSTEM_CAPTURESTART || (EVENT_OBJECT_SELECTION..=EVENT_OBJECT_SELECTIONWITHIN).contains(&event) {
         // Explorer captures the mouse even for an empty marquee. Our own deselect
         // can queue selection events, so check the current state before clearing.
-        let selected = ZONES.with(|zones| zones.try_borrow().is_ok_and(|zones| zones.iter().any(|a| a.selected.is_some())));
+        let selected = ZONES.with(|zones| zones.try_borrow().is_ok_and(|zones| zones.iter().any(|a| !a.selected.is_empty())));
         if selected
             && zorder::desktop_window(hwnd)
             && (event == EVENT_SYSTEM_CAPTURESTART
@@ -1734,8 +1716,8 @@ fn create(cfg: Zone) -> Result<HWND, String> {
             cells: Vec::new(),
             note: None,
             hover: None,
-            selected: None,
-            deleting: None,
+            selected: Default::default(),
+            transferring: Vec::new(),
             drop: false,
             mark: None,
             scroll: 0,
@@ -1752,6 +1734,7 @@ fn create(cfg: Zone) -> Result<HWND, String> {
             menu: false,
             shell_handler: None,
             edit: None,
+            edit_path: None,
         };
         ZONES.with(|z| z.borrow_mut().push(app));
 
@@ -1791,7 +1774,7 @@ fn main() {
 
 fn run() -> Result<(), String> {
     let err = |e: windows::core::Error| e.to_string();
-    let add = std::env::args().any(|a| a == "--new-group");
+    let add = std::env::args().any(|a| a == "--new-zone" || a == "--new-group");
     let leave = std::env::args().any(|a| a == "--quit" || a == "--uninstall");
     if let Some(l) = look::changed() {
         look::set(l);
@@ -1882,7 +1865,7 @@ fn run() -> Result<(), String> {
         if let Some(at) = request {
             desktop_group(at);
             if windows().is_empty() {
-                return Err("Could not create a group.".into());
+                return Err("Could not create a zone.".into());
             }
         }
         desktop_menu::sync(false);

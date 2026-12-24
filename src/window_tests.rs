@@ -74,10 +74,10 @@ fn hidden_desktop_windows() {
                     CAPTURE.with(|p| p.replace(Some(dest.join(format!("zone-{i}-saved.png")))));
                     a.draw(h);
                     if !a.items.is_empty() {
-                        a.selected = Some(1.min(a.items.len() - 1));
+                        a.selected = [1.min(a.items.len() - 1)].into();
                         CAPTURE.with(|p| p.replace(Some(dest.join(format!("zone-{i}-selected.png")))));
                         a.draw(h);
-                        a.selected = None;
+                        a.selected.clear();
                     }
                     let saved_layout = a.layout(scale(h));
                     if saved_layout.vertical_padding.is_some() {
@@ -137,7 +137,7 @@ fn hidden_desktop_windows() {
             let click = || {
                 SendMessageW(h, WM_LBUTTONDOWN, WPARAM(0), at);
                 SendMessageW(h, WM_LBUTTONUP, WPARAM(0), at);
-                assert_eq!(with(h, |a| a.selected), Some(Some(0)));
+                assert_eq!(with(h, |a| a.selected.first().copied()), Some(Some(0)));
             };
             // Opt in locally only. Normal tests never touch the user's desktop selection.
             if std::env::var_os("RG_TEST_DESKTOP_SELECTION").is_some() {
@@ -165,24 +165,72 @@ fn hidden_desktop_windows() {
                 click();
                 pump(200);
                 let cleared = count();
-                let kept = with(h, |a| a.selected);
+                let kept = with(h, |a| a.selected.first().copied());
                 select(0);
                 pump(200);
-                let released = with(h, |a| a.selected);
+                let released = with(h, |a| a.selected.first().copied());
                 let _ = UnhookWinEvent(hook);
                 let _ = view.SelectItem(-1, SVSI_DESELECTOTHERS.0 as u32);
                 click();
                 for i in previous {
                     select(i);
                 }
-                println!("Explorer selected after group click: {cleared}, group after shell notifications: {kept:?}, after desktop selection: {released:?}");
+                println!("Explorer selected after zone click: {cleared}, zone after shell notifications: {kept:?}, after desktop selection: {released:?}");
                 assert_eq!((cleared, kept, released), (0, Some(Some(0)), Some(None)));
             } else {
                 click();
             }
+            // Run the real editor hidden, with disposable files and a private clipboard.
+            let edit = || {
+                shortcuts::key(h, VK_F2, false);
+                let e = with(h, |a| a.edit).flatten().unwrap();
+                assert!(!IsWindowVisible(e).as_bool());
+                SetWindowTextW(e, w!("renamed.txt")).unwrap();
+                e
+            };
+            SendMessageW(edit(), WM_KEYDOWN, WPARAM(VK_ESCAPE.0 as usize), LPARAM(1));
+            pump(60);
+            assert!(input.join("sample.txt").is_file());
+            click();
+            SendMessageW(edit(), WM_KEYDOWN, WPARAM(VK_RETURN.0 as usize), LPARAM(1));
+            pump(120);
+            assert!(input.join("renamed.txt").is_file());
+            assert_eq!(with(h, |a| a.cfg.title.clone()).unwrap(), "Sample");
+            shortcuts::rename_item(h, &input.join("renamed.txt"), "sample.txt");
+            pump(150);
+            click();
+            shortcuts::key(h, VK_C, true);
+            shortcuts::key(h, VK_V, true);
+            assert_eq!(std::fs::read_dir(&input).unwrap().count(), 2);
+            let until = Instant::now() + Duration::from_secs(5);
+            while with(h, |a| a.items.len()) != Some(2) && Instant::now() < until {
+                pump(50);
+            }
+            shortcuts::key(h, VK_A, true);
+            assert_eq!(with(h, |a| a.selected.len()), Some(2));
+            shortcuts::key(h, VK_F2, false);
+            assert!(with(h, |a| a.edit.is_none()).unwrap());
+            shortcuts::key(h, VK_X, true);
+            let dest = dir.join("paste");
+            std::fs::create_dir(&dest).unwrap();
+            with(h, |a| {
+                a.cfg.folder = Some(dest.clone());
+                a.selected.clear();
+                a.watch(h);
+            });
+            shortcuts::key(h, VK_V, true);
+            assert_eq!(std::fs::read_dir(&input).unwrap().count(), 0);
+            assert_eq!(std::fs::read_dir(&dest).unwrap().count(), 2);
+            std::fs::rename(dest.join("sample.txt"), input.join("sample.txt")).unwrap();
+            with(h, |a| {
+                a.cfg.folder = Some(input.clone());
+                a.watch(h);
+            });
+            pump(150);
+            click();
             // A second app or a rename field must never delete a previous selection.
             SendMessageW(h, WM_KILLFOCUS, WPARAM(0), LPARAM(0));
-            assert_eq!(with(h, |a| a.selected), Some(None));
+            assert_eq!(with(h, |a| a.selected.first().copied()), Some(None));
             SendMessageW(h, WM_KEYDOWN, WPARAM(VK_DELETE.0 as usize), LPARAM(1));
             assert!(input.join("sample.txt").is_file());
             click();
@@ -221,7 +269,7 @@ fn hidden_desktop_windows() {
             let _ = UnhookWinEvent(hook);
             let _ = RemovePropW(host, w!("rustyfiles.DesktopCover"));
             DestroyWindow(host).unwrap();
-            assert_eq!(with(h, |a| a.selected), Some(None), "blank desktop click left a selection");
+            assert_eq!(with(h, |a| a.selected.first().copied()), Some(None), "blank desktop click left a selection");
         }
         let bin_pixels =
             || with(h, |a| a.items.iter().find(|i| desktop::is_bin(&i.path)).and_then(|i| i.icon.as_ref()).map(|p| p.px.clone())).flatten();
@@ -308,6 +356,16 @@ fn hidden_desktop_windows() {
                     assert!(settings::handle(h, id));
                 }
                 wait_for_icons(5);
+                shortcuts::key(h, VK_A, true);
+                assert!(with(h, |a| a.selected.len() == a.items.len() && a.selected.len() >= 5).unwrap());
+                for id in [25, 26] {
+                    settings::handle(h, id);
+                    assert!(settings::handle(h, 67));
+                    assert!(config::load(&dir).unwrap()[0].options.alternating_rows);
+                    settings::handle(h, 67);
+                    assert!(!config::load(&dir).unwrap()[0].options.alternating_rows);
+                }
+                settings::handle(h, 24);
                 let z = &config::load(&dir).unwrap()[0];
                 if folder {
                     assert_eq!(z.options.folder_icons(), desktop::SYSTEM.map(PathBuf::from));
@@ -329,16 +387,16 @@ fn hidden_desktop_windows() {
                     CAPTURE.with(|p| p.replace(Some(PathBuf::from(dest).join(format!("desktop-icons-{folder}.png")))));
                     with(h, |a| a.draw(h));
                 }
-                // Delete on a virtual Bin only removes the group's icon.
+                // Delete on a virtual Bin only removes the zone's icon.
                 with(h, |a| {
-                    a.selected = a.items.iter().position(|i| desktop::is_bin(&i.path));
-                    assert!(a.selected.is_some());
+                    a.selected = a.items.iter().position(|i| desktop::is_bin(&i.path)).into_iter().collect();
+                    assert!(!a.selected.is_empty());
                     a.menu = true;
                 });
-                delete_selected(h);
-                assert!(with(h, |a| a.selected.is_some()).unwrap());
+                shortcuts::key(h, VK_DELETE, false);
+                assert!(with(h, |a| !a.selected.is_empty()).unwrap());
                 with(h, |a| a.menu = false);
-                delete_selected(h);
+                shortcuts::key(h, VK_DELETE, false);
                 wait_for_icons(4);
                 assert!(bin_pixels().is_none());
                 for id in [70, 71, 72, 73] {
@@ -357,7 +415,7 @@ fn hidden_desktop_windows() {
             }
             assert_eq!(saved, config::load(&dir).unwrap());
             assert_eq!(std::fs::read_dir(&input).unwrap().count(), 1);
-            println!("Verified all five Windows desktop icons in both group types");
+            println!("Verified all five Windows desktop icons in both zone types");
         }
         let menu = CreatePopupMenu().unwrap();
         let zone = with(h, |a| a.cfg.clone()).unwrap();
@@ -430,7 +488,7 @@ fn hidden_desktop_windows() {
             assert!(settings::handle(h, id));
             assert_eq!(config::load(&dir).unwrap(), original);
         }
-        // A locked group still permits editing its columns. Use client
+        // A locked zone still permits editing its columns. Use client
         // coordinates so the real desktop pointer never needs to move.
         for view in [25, 26] {
             settings::handle(h, view);
@@ -589,7 +647,7 @@ fn hidden_desktop_windows() {
             }
             settings::handle(h, 64);
         }
-        println!("Verified automatic edges and manual overrides in a locked group");
+        println!("Verified automatic edges and manual overrides in a locked zone");
         // Optional local shell integration check. Never use a real layout's files.
         if std::env::var_os("RG_TEST_DELETE").is_some() && with(h, |a| a.cfg.folder.as_deref() == Some(input.as_path())) == Some(true) {
             use windows::core::Interface;
@@ -612,14 +670,14 @@ fn hidden_desktop_windows() {
                 pump(80);
             }
             with(h, |a| {
-                a.selected = a.items.iter().position(|i| i.path == link);
-                assert_eq!(a.items[a.selected.unwrap()].path, link);
+                a.selected = a.items.iter().position(|i| i.path == link).into_iter().collect();
+                assert_eq!(a.items[*a.selected.first().unwrap()].path, link);
                 a.save();
             });
-            delete_selected(h);
+            shortcuts::key(h, VK_DELETE, false);
             assert!(!link.exists(), "disposable shortcut was not recycled");
             assert_eq!(std::fs::read_to_string(&target).unwrap(), "sample");
-            assert_eq!(with(h, |a| a.selected), Some(None));
+            assert_eq!(with(h, |a| a.selected.first().copied()), Some(None));
             println!("Recycled only the disposable shortcut {link:?}, target intact");
         }
         let before = config::load(&dir).unwrap();
@@ -634,7 +692,7 @@ fn hidden_desktop_windows() {
         assert!(added.members.is_empty() && added.folder.is_none());
         assert_eq!(added.title, config::new_title(&before.iter().map(|z| z.title.clone()).collect::<Vec<_>>()));
         assert_eq!(area(added.rect()), work);
-        println!("Verified one empty group on the requested monitor and preserved existing groups");
+        println!("Verified one empty zone on the requested monitor and preserved existing zones");
         quit(h);
         assert!(windows().is_empty());
         OleUninitialize();
