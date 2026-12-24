@@ -28,6 +28,9 @@ rustyfiles (sau de Explorer) și sub toate celelalte ferestre, inclusiv după Wi
   trase în afara desktopului.) Cele de sistem se ascund prin setarea Windows „Desktop icon settings”; cele din
   `C:\Users\Public\Desktop` cer o dată acordul administratorului, care dă contului tău doar dreptul de a le schimba atributele.
 - **Aspectul zonei:** din **Window settings** poți alege mărimea iconițelor, spațierea, fontul, culorile și opacitatea.
+- Alege **Window settings → Teme** pentru a încerca Ember, High Tide, Iris sau Linen. Temele incluse păstrează opacitatea zonei. **Follow RustyFiles** restabilește culorile și materialul aplicației.
+- În **Customize colors…** alege culori sau scrie coduri hexazecimale. Dacă lași numele gol, modifici doar zona curentă. **Save as theme…** salvează culorile și opacitatea în **My themes**, pentru a le putea folosi și în alte zone.
+- Temele incluse sunt protejate. Înlocuirea sau ștergerea unei teme proprii cere confirmare. Zonele existente își păstrează aspectul. Temele proprii se află în `themes.json`, lângă `config.json`.
 - **Scoatere:** trage iconița înapoi pe desktop, sau clic dreapta › Scoate din zonă. Un fișier tras în alt program sau folder iese și
   el din zonă.
 - **Deschidere:** dublu clic. Folderele se deschid în rustyfiles.
@@ -38,7 +41,7 @@ rustyfiles (sau de Explorer) și sub toate celelalte ferestre, inclusiv după Wi
   al rustyfiles urmează tema și accentul din Windows. Opacitatea fiecărei zone rămâne a ta.
 - **Limba:** clic dreapta › Limbă (Language). Automat înseamnă limba din rustyfiles, apoi cea din Windows.
 - **Redenumire:** clic dreapta › Redenumește… (Enter păstrează, Esc renunță).
-- **Opacitate:** clic dreapta › Opacitate, de la 0% la 100%. Se schimbă doar fundalul, nu și iconițele.
+- **Opacitate:** clic dreapta › Window settings › Opacitate, de la 0% la 100%. Se schimbă doar fundalul, nu și iconițele.
 - **Strângere la titlu:** dublu clic pe titlu sau din meniu. Zona strânsă se deschide cât timp mouse-ul e pe ea.
 - **Ascundere:** clic dreapta › Ascunde până trece mouse-ul. Din zonă rămâne doar un contur slab până ajunge mouse-ul (sau un fișier
   tras) în locul ei. Dacă ai uitat unde e, pornește programul încă o dată: apare câteva secunde.

@@ -23,7 +23,10 @@ In rustyfiles' look, here HyperGlass in its dark theme and Acrylic in its light 
 - **Corners:** turn off **Rounded corners** in Window settings for square edges, including when collapsed.
 - In **Window settings → View & columns**, choose **Icons**, **List** or **Details**. List and Details measure the longest name and fill down, then across as the group widens. Each Details column repeats the sortable folder headings.
 - Drag a vertical divider in List or a header divider in Details to set widths, even in a locked group. Repeated columns share the same widths. Double-click a divider or choose **Auto-size columns** to reset the current view. List and Details remember widths separately for each group.
-- **Icons & text** controls the group's icon size, spacing, font and label size. **Title bar** controls its position, alignment and title size. Colors and opacity are in **Window settings**.
+- **Icons & text** controls the group's icon size, spacing, font and label size. **Title bar** controls its position, alignment and title size. Open **Window settings → Themes** for the color presets.
+- Try **Ember** (charcoal and apricot), **High Tide** (deep blue and cyan), **Iris** (violet and lilac) or **Linen** (cream and copper). Built-ins keep the current opacity. **Follow RustyFiles** restores the host colors and material.
+- **Customize colors…** accepts hex colors or the Windows picker. Clear a field to restore its default. Leave the name blank for a change local to this group, or use **Save as theme…** to save colors and opacity together. Apply the copy from **My themes** on any group.
+- Built-ins are read-only. Replacing or deleting a saved theme asks for confirmation. Groups already using that theme keep their appearance. Named themes are stored in `themes.json` beside `config.json`, separately from layout backups.
 - **Add:** drag icons from the desktop into the zone. The files **stay in the Desktop folder**; the zone only hides them on the desktop
   (the attributes "hidden" and "system"), so they do not show twice.
 - **This PC, the Recycle Bin and the shortcuts of all users:** right click › Add from the desktop. (rustyfiles does not let them be

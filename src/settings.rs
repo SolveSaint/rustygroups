@@ -5,19 +5,10 @@ const ICONS: &[i32] = &[16, 20, 24, 32, 40, 48, 56, 64, 80, 96];
 const GAPS: &[i32] = &[0, 2, 3, 4, 6, 8, 12, 16];
 const FONT_SIZES: &[i32] = &[9, 10, 11, 12, 13, 14, 16, 18, 20, 24];
 const FONTS: &[&str] = &["Segoe UI", "Segoe UI Variable Text", "Arial", "Calibri", "Consolas", "Tahoma", "Verdana"];
-const PALETTES: &[(&str, u32, u32, u32)] = &[
-    ("Graphite", 0x191b1f, 0x0c0e11, 0xf5f7fa),
-    ("Midnight blue", 0x172b40, 0x0b1b2a, 0xe3f3ff),
-    ("Forest", 0x18342d, 0x10241f, 0xc7f6db),
-    ("Plum", 0x39273f, 0x26192b, 0xffe8fb),
-    ("Warm grey", 0x342e29, 0x231f1a, 0xffedd7),
-    ("Paper", 0xf2f3f5, 0xdbe2ea, 0x202b39),
-    ("Black", 0x060606, 0x050505, 0xffffff),
-];
-fn check(m: HMENU, id: usize, name: &str, on: bool) {
+pub(super) fn check(m: HMENU, id: usize, name: &str, on: bool) {
     entry(m, if on { MF_STRING | MF_CHECKED } else { MF_STRING }, id, name)
 }
-fn submenu(m: HMENU, name: &str, fill: impl FnOnce(HMENU)) {
+pub(super) fn submenu(m: HMENU, name: &str, fill: impl FnOnce(HMENU)) {
     if let Ok(s) = unsafe { CreatePopupMenu() } {
         fill(s);
         entry(m, MF_POPUP, s.0 as usize, name);
@@ -31,7 +22,7 @@ fn numbers(m: HMENU, name: &str, base: usize, values: &[i32], value: Option<i32>
         }
     });
 }
-pub fn append(m: HMENU, z: &Zone) {
+pub fn append(m: HMENU, z: &Zone, library: &themes::Library) {
     let o = &z.options;
     submenu(m, "Window settings", |s| {
         check(s, 20, "Lock position and size", o.locked);
@@ -108,12 +99,7 @@ pub fn append(m: HMENU, z: &Zone) {
             numbers(s, "Label size", 1080, FONT_SIZES, o.font_size);
         });
         check(s, 37, t("Rounded corners", "Colțuri rotunjite"), !o.square_corners);
-        submenu(s, "Colors", |p| {
-            check(p, 1040, "Follow RustyFiles", o.background.is_none());
-            for (i, (name, bg, _, _)) in PALETTES.iter().enumerate() {
-                check(p, 1041 + i, name, o.background == Some(*bg))
-            }
-        });
+        themes::append(s, z, library);
         submenu(s, t("Opacity", "Opacitate"), |p| {
             for n in (0..=100).step_by(10) {
                 check(p, 1200 + n, &format!("{n}%"), z.opacity as usize == n)
@@ -167,19 +153,6 @@ fn change(z: &mut Zone, id: usize) {
             o.cell_width = None;
         }
         1020..=1028 => o.gap = number(id, 1020, GAPS),
-        1040 => {
-            o.background = None;
-            o.header = None;
-            o.foreground = None;
-            o.header_text = None;
-        }
-        1041..=1047 => {
-            let (_, bg, head, fg) = PALETTES[id - 1041];
-            o.background = Some(bg);
-            o.header = Some(head);
-            o.foreground = Some(fg);
-            o.header_text = Some(fg);
-        }
         1060 => o.font = None,
         1061..=1067 => o.font = Some(FONTS[id - 1061].to_owned()),
         1080..=1090 => o.font_size = number(id, 1080, FONT_SIZES),
@@ -242,7 +215,7 @@ fn pick_backup(hwnd: HWND, dir: &Path) -> Option<PathBuf> {
         s.map(PathBuf::from)
     }
 }
-fn message(hwnd: HWND, s: &str, style: MESSAGEBOX_STYLE) -> MESSAGEBOX_RESULT {
+pub(super) fn message(hwnd: HWND, s: &str, style: MESSAGEBOX_STYLE) -> MESSAGEBOX_RESULT {
     unsafe { MessageBoxW(hwnd, PCWSTR(wide(s).as_ptr()), w!("RustyGroups"), style) }
 }
 fn layout_menu(hwnd: HWND, id: usize) -> Result<(), String> {

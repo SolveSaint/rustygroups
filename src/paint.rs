@@ -266,7 +266,7 @@ fn shapes(c: &mut Canvas, s: &Scene) {
         (s.look.window.rgb, (s.opacity * if s.material { s.look.window.alpha } else { 1.0 }).max(LEAST))
     };
     c.round(inner, inner_radius, fill, between(TRACE_FILL, alpha), 0);
-    if let Some(rgb) = s.options.header {
+    if let Some(rgb) = s.options.colors.header {
         let t = if l.title_y() == 0 { top } else { line };
         let b = if l.title_y() + l.title_h() == l.h { bottom } else { line };
         let r = Rect { x: left, y: l.title_y() + t, w: inner.w, h: l.title_h() - t - b };
@@ -286,15 +286,21 @@ fn shapes(c: &mut Canvas, s: &Scene) {
     }
     if l.header_h() > 0 {
         for col in (0..l.cols()).flat_map(|i| l.details(i)) {
-            c.round(col, 0., s.options.header.unwrap_or(s.look.window.rgb), content, l.body());
-            c.round(Rect { x: col.x + col.w - 1, w: 1, ..col }, 0., s.look.text.rgb, content * 0.25, l.body());
+            c.round(col, 0., s.options.colors.header.unwrap_or(s.look.window.rgb), content, l.body());
+            c.round(
+                Rect { x: col.x + col.w - 1, w: 1, ..col },
+                0.,
+                s.options.colors.divider.unwrap_or(s.look.text.rgb),
+                content * 0.25,
+                l.body(),
+            );
         }
     }
     c.h = l.end();
     if l.view == View::List {
         for i in 0..l.cols() {
             let r = Rect { x: l.divider_x(i) - 1, y: l.top() + l.px(3), w: l.px(1).max(1), h: l.end() - l.top() - l.px(6) };
-            c.round(r, 0., s.look.text.rgb, content * 0.18, l.top());
+            c.round(r, 0., s.options.colors.divider.unwrap_or(s.look.text.rgb), content * 0.18, l.top());
         }
     }
     for (i, item) in s.items.iter().enumerate() {
@@ -324,7 +330,7 @@ fn shapes(c: &mut Canvas, s: &Scene) {
         }
     }
     if let Some(thumb) = l.thumb() {
-        c.round(thumb, l.px(4) as f32, s.look.text.rgb, content * 0.46, l.top());
+        c.round(thumb, l.px(4) as f32, s.options.colors.scrollbar.unwrap_or(s.look.text.rgb), content * 0.46, l.top());
     }
     if let Some(m) = s.mark {
         c.round(m, 1.0, s.look.accent, 0.95 * content, l.top());
@@ -402,7 +408,7 @@ unsafe fn words(w: i32, h: i32, bits: *const u8, s: &Scene) {
     GdipSetTextRenderingHint(g, TextRenderingHintAntiAliasGridFit);
     let title = Rect { x: l.px(8), y: l.title_y(), w: w - l.px(16), h: l.title_h() };
     let mut header = s.look.clone();
-    if let Some(color) = s.options.header_text {
+    if let Some(color) = s.options.colors.header_text {
         header.text.rgb = color;
         header.text.alpha = 1.;
     }
@@ -519,7 +525,11 @@ mod tests {
                         scroll: 0,
                     };
                     for square_corners in [false, true] {
-                        let options = Options { square_corners, header: Some(0xabcdef), ..Default::default() };
+                        let options = Options {
+                            square_corners,
+                            colors: crate::themes::Colors { header: Some(0xabcdef), ..Default::default() },
+                            ..Default::default()
+                        };
                         let scene = Scene {
                             at: (0, 0),
                             joins: &Contacts::default(),
@@ -574,7 +584,11 @@ mod tests {
     #[test]
     fn snapped_titles_and_bodies_share_one_border_only_where_they_touch() {
         let look = crate::look::now();
-        let options = Options { square_corners: true, header: Some(0x121212), ..Default::default() };
+        let options = Options {
+            square_corners: true,
+            colors: crate::themes::Colors { header: Some(0x121212), ..Default::default() },
+            ..Default::default()
+        };
         let area = Rect { x: 0, y: 0, w: 1920, h: 1032 };
         let vr = Rect { x: 1147, y: 1002, w: 228, h: 30 };
         let related = Rect { x: 1375, y: 1002, w: 272, h: 30 };

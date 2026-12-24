@@ -44,10 +44,9 @@ pub struct Options {
     pub font_size: Option<i32>,
     pub title_size: Option<i32>,
     pub title_height: Option<i32>,
-    pub background: Option<u32>,
-    pub foreground: Option<u32>,
-    pub header: Option<u32>,
-    pub header_text: Option<u32>,
+    // Keep existing layout files and backups compatible.
+    #[serde(flatten)]
+    pub colors: crate::themes::Colors,
     pub centered: bool,
     pub columns: Option<[i32; 3]>,
     pub list_width: Option<i32>,
@@ -99,15 +98,7 @@ impl Options {
     }
     pub fn styled(&self, base: &Look) -> Look {
         let mut l = base.clone();
-        if let Some(v) = self.background {
-            l.window.rgb = v;
-            l.window.alpha = 1.;
-            l.material = crate::look::Material::Solid;
-        }
-        if let Some(v) = self.foreground {
-            l.text.rgb = v;
-            l.text.alpha = 1.;
-        }
+        self.colors.style(&mut l);
         if let Some(v) = &self.font {
             l.font = v.clone();
         }

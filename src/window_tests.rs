@@ -83,6 +83,9 @@ fn hidden_desktop_windows() {
                             assert_eq!(l.hit(cell.x + cell.w / 2, cell.y + cell.h / 2), Hit::Item(a.cells[index]));
                         }
                     }
+                    if std::env::var_os("RG_TEST_THEMES").is_some() {
+                        themes::capture(a, h, &dest, i);
+                    }
                     let saved = a.cfg.clone();
                     for (mode, w) in [(options::View::List, 221), (options::View::Details, 465), (options::View::Icons, 802)] {
                         a.cfg.w = w;
@@ -163,7 +166,7 @@ fn hidden_desktop_windows() {
         println!("Verified empty -> full -> empty via simulated counts in a hidden window");
         let menu = CreatePopupMenu().unwrap();
         let zone = with(h, |a| a.cfg.clone()).unwrap();
-        settings::append(menu, &zone);
+        settings::append(menu, &zone, &themes::library());
         assert_eq!(GetMenuItemCount(menu), 2);
         let settings_menu = GetSubMenu(menu, 0);
         let checked = GetMenuState(settings_menu, 37, MF_BYCOMMAND);
@@ -177,6 +180,22 @@ fn hidden_desktop_windows() {
         assert!(settings::handle(h, 37));
         assert_eq!(config::load(&dir).unwrap()[0], zone);
         let original = config::load(&dir).unwrap();
+        themes::verify_copy(&all, &original);
+        let library = themes::library();
+        assert!(themes::handle(h, 1041, &library));
+        let themed = config::load(&dir).unwrap();
+        assert_eq!(themed[0].options.colors.header_text, Some(0xffb57c));
+        assert_eq!(themed[0].opacity, zone.opacity);
+        assert_eq!(themed[0].rect(), zone.rect());
+        assert_eq!(themed[0].options.font_size, zone.options.font_size);
+        assert_eq!(&themed[1..], &original[1..]);
+        assert!(themes::handle(h, 1040, &library));
+        assert_eq!(config::load(&dir).unwrap()[0].options.colors, themes::Colors::default());
+        with(h, |a| {
+            a.cfg = zone.clone();
+            a.save();
+            a.draw(h);
+        });
         for id in 60..=62 {
             assert!(settings::handle(h, id));
             let saved = config::load(&dir).unwrap();

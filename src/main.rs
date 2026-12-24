@@ -16,6 +16,7 @@ mod material;
 mod options;
 mod paint;
 mod settings;
+mod themes;
 mod transfer;
 #[cfg(test)]
 mod window_tests;
@@ -683,6 +684,7 @@ fn menu(hwnd: HWND, at: POINT) {
     let split = system.iter().filter(|p| is_new(p)).count();
     let add: Vec<PathBuf> = system.into_iter().chain(shared).filter(is_new).collect();
     let mark = |on: bool| if on { MF_STRING | MF_CHECKED } else { MF_STRING };
+    let library = themes::library();
     let chosen = unsafe {
         let Ok(m) = CreatePopupMenu() else { return };
         if item.is_some() {
@@ -704,7 +706,7 @@ fn menu(hwnd: HWND, at: POINT) {
             let _ = AppendMenuW(m, MF_SEPARATOR, 0, None);
         }
         if let Some(zone) = with(hwnd, |a| a.cfg.clone()) {
-            settings::append(m, &zone);
+            settings::append(m, &zone, &library);
         }
         entry(m, MF_STRING, MENU_NAME, t("&Rename…", "&Redenumește…"));
         entry(m, mark(rolled), MENU_ROLL, t("Collapse to title bar", "Strânge la titlu"));
@@ -740,8 +742,9 @@ fn menu(hwnd: HWND, at: POINT) {
         let _ = DestroyMenu(m);
         r.0 as usize
     };
+    let themed = themes::handle(hwnd, chosen, &library);
     with(hwnd, |a| a.menu = false);
-    if settings::handle(hwnd, chosen) {
+    if themed || settings::handle(hwnd, chosen) {
         return;
     }
     match chosen {

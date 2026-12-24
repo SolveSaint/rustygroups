@@ -119,10 +119,10 @@ fn parse(data: &str, global: Option<&str>) -> Result<Vec<Zone>, String> {
             o.title_height = metric("HeaderHeight");
             o.centered = setting("CenterTitle") == Some("true");
             let rgb = |k| color(source(k), k).map(|n| n & 0xffffff);
-            o.foreground = rgb("ContentForegroundColor");
-            o.background = rgb("ContentBackgroundColor");
-            o.header = rgb("HeaderBackgroundColor");
-            o.header_text = rgb("HeaderForegroundColor");
+            o.colors.foreground = rgb("ContentForegroundColor");
+            o.colors.background = rgb("ContentBackgroundColor");
+            o.colors.header = rgb("HeaderBackgroundColor");
+            o.colors.header_text = rgb("HeaderForegroundColor");
             if let Some(bg) = color(source("ContentBackgroundColor"), "ContentBackgroundColor") {
                 if setting("ContentBackgroundColor").unwrap().len() == 9 {
                     z.opacity = (((bg >> 24) * 100 + 127) / 255) as u8;

@@ -54,6 +54,7 @@ pub struct Look {
     pub hover: Ink,
     pub selection: Ink,
     pub accent: u32,
+    pub text_shadow: Option<u32>,
     pub font: String,
     /// The text's size in percent of the usual.
     pub percent: i32,
@@ -80,6 +81,7 @@ impl Look {
             hover: ink(on, hover),
             selection: ink(on, selection),
             accent,
+            text_shadow: None,
             font: "Segoe UI".into(),
             percent: 100,
             language: None,
@@ -88,7 +90,7 @@ impl Look {
 
     /// What goes softly under the text, so that it can be read on any wallpaper: dark under light text, light under dark.
     pub fn shadow(&self) -> u32 {
-        if brightness(self.text.rgb) > 127 { 0x000000 } else { 0xffffff }
+        self.text_shadow.unwrap_or_else(|| if brightness(self.text.rgb) > 127 { 0x000000 } else { 0xffffff })
     }
 
     /// The background while something is held over the zone.
