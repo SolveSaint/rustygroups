@@ -90,6 +90,7 @@ pub fn append(m: HMENU, z: &Zone, library: &themes::Library) {
         submenu(s, "Icons && text", |s| {
             numbers(s, "Icon size", 1000, ICONS, o.icon);
             numbers(s, "Spacing", 1020, GAPS, o.gap);
+            check(s, 38, t("Desktop labels", "Etichete desktop"), o.desktop_labels);
             submenu(s, "Font", |p| {
                 check(p, 1060, "Follow RustyFiles", o.font.is_none());
                 for (i, f) in FONTS.iter().enumerate() {
@@ -118,6 +119,9 @@ fn number(id: usize, start: usize, list: &[i32]) -> Option<i32> {
 }
 fn change(z: &mut Zone, id: usize) {
     let o = &mut z.options;
+    if matches!(id, 1060..=1067 | 1080..=1090) {
+        o.desktop_labels = false;
+    }
     match id {
         20 => o.locked = !o.locked,
         21 | 22 => o.bottom = id == 22,
@@ -133,6 +137,7 @@ fn change(z: &mut Zone, id: usize) {
         35 => o.positions.clear(),
         36 => o.recycle_bin = !o.recycle_bin,
         37 => o.square_corners = !o.square_corners,
+        38 => o.desktop_labels = !o.desktop_labels,
         60 => o.no_snap_taskbar = !o.no_snap_taskbar,
         61 => o.no_snap_screen = !o.no_snap_screen,
         62 => o.no_snap_groups = !o.no_snap_groups,
@@ -168,7 +173,7 @@ pub fn handle(hwnd: HWND, id: usize) -> bool {
         }
         return true;
     }
-    if !(20..=37).contains(&id) && !(50..=57).contains(&id) && !(60..=63).contains(&id) && !(1000..=1300).contains(&id) {
+    if !(20..=38).contains(&id) && !(50..=57).contains(&id) && !(60..=63).contains(&id) && !(1000..=1300).contains(&id) {
         return false;
     }
     with(hwnd, |a| {
@@ -253,6 +258,22 @@ fn layout_menu(hwnd: HWND, id: usize) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn desktop_labels_preserve_manual_choices_until_changed() {
+        let mut z = config::fresh("Sample".into(), Rect { x: 20, y: 20, w: 380, h: 220 });
+        change(&mut z, 1063);
+        change(&mut z, 1085);
+        let previous = z.options.clone();
+        change(&mut z, 38);
+        assert!(z.options.desktop_labels);
+        change(&mut z, 38);
+        assert_eq!(z.options, previous);
+        change(&mut z, 38);
+        change(&mut z, 1086);
+        assert!(!z.options.desktop_labels);
+        assert_eq!(z.options.font_size, Some(14));
+    }
+
     #[test]
     fn lock_and_anchor_are_independent_and_do_not_change_bounds() {
         let mut z = config::fresh("Sample".into(), Rect { x: -500, y: 780, w: 375, h: 249 });

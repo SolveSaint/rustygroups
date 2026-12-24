@@ -67,6 +67,8 @@ pub struct Layout {
     pub columns: [i32; 3],
     /// Widest display name at the current font and DPI, in device pixels.
     pub name_width: i32,
+    /// Native Windows icon-title line height, in device pixels.
+    pub desktop_line: Option<i32>,
     pub manual: Option<[i32; 3]>,
     pub column_height: i32,
     pub bottom: bool,
@@ -225,6 +227,12 @@ impl Layout {
     }
     /// Around the picture there is as much room as on the desktop of rustyfiles (76 x 82 for a picture of 32).
     pub fn cell_h(&self) -> i32 {
+        if let Some(line) = self.desktop_line {
+            if self.view != View::Icons {
+                return self.icon().max(line) + 2 * self.gap_px();
+            }
+            return self.icon() + self.gap_px() + self.px(1) + 2 * line + (self.gap_px() - self.px(3)).max(0);
+        }
         if self.view != View::Icons {
             return self.icon().max(self.with_text(0, 18)) + self.gap_px() * 2;
         }
@@ -562,6 +570,7 @@ mod tests {
         Layout {
             columns: [200, 75, 150],
             name_width: 150,
+            desktop_line: None,
             manual: None,
             column_height: 20,
             bottom: false,
@@ -577,6 +586,26 @@ mod tests {
             text: 100,
             count,
             scroll: 0,
+        }
+    }
+
+    #[test]
+    fn desktop_labels_keep_two_lines_in_compact_groups() {
+        for (w, h, count, bottom) in [(802, 218, 24, false), (672, 214, 20, true), (314, 123, 4, false), (226, 239, 4, false)] {
+            let l = Layout {
+                w,
+                h,
+                bottom,
+                icon: 48,
+                custom_width: Some(60),
+                gap: Some(3),
+                header: Some(30),
+                desktop_line: Some(20),
+                ..layout(count)
+            };
+            assert_eq!(l.max_scroll(), 0);
+            assert_eq!(l.cell(1).x - l.cell(0).x, 66);
+            assert!(l.cell(count - 1).y + 48 + 3 + 1 + 40 <= l.end());
         }
     }
 

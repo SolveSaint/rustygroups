@@ -276,6 +276,20 @@ fn hidden_desktop_windows() {
         assert!(settings::handle(h, 37));
         assert_eq!(config::load(&dir).unwrap()[0], zone);
         let original = config::load(&dir).unwrap();
+        // Details includes blank size fields for directories. Exercise the native
+        // renderer on one even when the test folder only contains a single file.
+        with(h, |a| {
+            let old = a.cfg.options.clone();
+            let is_dir = a.items[0].is_dir;
+            a.items[0].is_dir = true;
+            a.cfg.options.desktop_labels = true;
+            a.cfg.options.view = options::View::Details;
+            assert!(a.layout(scale(h)).desktop_line.unwrap() > 0);
+            a.draw(h);
+            a.items[0].is_dir = is_dir;
+            a.cfg.options = old;
+            a.draw(h);
+        });
         themes::verify_copy(&all, &original);
         let library = themes::library();
         assert!(themes::handle(h, 1041, &library));

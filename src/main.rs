@@ -115,7 +115,7 @@ struct App {
     shared: Shared,
     stop: Arc<AtomicBool>,
     items: Vec<Item>,
-    measured: Option<(String, i32, i32)>,
+    measured: Option<(String, i32, bool, i32)>,
     cells: Vec<usize>,
     note: Option<String>,
     hover: Option<usize>,
@@ -218,7 +218,8 @@ impl App {
             count: self.items.len(),
             scroll: self.scroll,
             columns: o.columns.unwrap_or([200, 75, 150]),
-            name_width: self.measured.as_ref().map_or(0, |(_, _, width)| *width),
+            desktop_line: if o.desktop_labels { paint::labels::line(scale) } else { None },
+            name_width: self.measured.as_ref().map_or(0, |(_, _, _, width)| *width),
             manual: match o.view {
                 options::View::List => o.list_width.map(|w| [w, 0, 0]),
                 options::View::Details => o.manual_details,
@@ -293,10 +294,15 @@ impl App {
         self.motion.aim(on(!self.collapsed()), on(!self.ghost()), hwnd, WM_FRAME);
         let look = self.cfg.options.styled(&look::now());
         if self.cfg.options.view != options::View::Icons {
-            let size = self.layout(scale(hwnd)).with_text(0, 12);
-            if !self.measured.as_ref().is_some_and(|(face, n, _)| face == &look.font && *n == size) {
-                let width = paint::widest_name(&self.items, &look.font, size);
-                self.measured = Some((look.font.clone(), size, width));
+            let layout = self.layout(scale(hwnd));
+            let native = layout.desktop_line.is_some();
+            let size = if native { layout.px(96) } else { layout.with_text(0, 12) };
+            if !self.measured.as_ref().is_some_and(|(face, n, desktop, _)| face == &look.font && *n == size && *desktop == native) {
+                let width = layout
+                    .desktop_line
+                    .and_then(|_| paint::labels::widest(&self.items, layout.scale))
+                    .unwrap_or_else(|| paint::widest_name(&self.items, &look.font, layout.with_text(0, 12)));
+                self.measured = Some((look.font.clone(), size, native, width));
             }
         }
         self.cells = self.cfg.options.cells(&self.items, self.layout(scale(hwnd)).cols() as usize);
@@ -1338,6 +1344,15 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
         WM_SETTINGCHANGE if wp.0 as u32 == SPI_SETWORKAREA.0 => bring_into_view(hwnd),
         WM_SETTINGCHANGE if wp.0 as u32 == SPI_SETDESKWALLPAPER.0 => {
             with(hwnd, |a| a.stir(hwnd));
+        }
+        WM_SETTINGCHANGE | WM_FONTCHANGE => {
+            paint::labels::refresh();
+            with(hwnd, |a| {
+                if a.cfg.options.desktop_labels {
+                    a.measured = None;
+                    a.draw(hwnd);
+                }
+            });
         }
         WM_DPICHANGED => {
             with(hwnd, |a| {

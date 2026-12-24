@@ -1,5 +1,6 @@
 //! Draws the zone into a premultiplied picture and hands it to Windows as a per-pixel transparent window.
 
+pub(crate) mod labels;
 use crate::geom::{Contacts, Join, Layout, Rect};
 use crate::items::{wide, Item, Picture};
 use crate::look::{Ink, Look};
@@ -372,7 +373,8 @@ pub fn show(hwnd: HWND, s: &Scene) {
             shapes(&mut Canvas { w, h, px }, s);
 
             if s.seen > 0.0 {
-                words(w, h, bits as *const u8, s);
+                let native = labels::draw(s, px);
+                words(w, h, bits as *const u8, s, native);
             }
 
             let blend = BLENDFUNCTION {
@@ -402,7 +404,36 @@ pub fn show(hwnd: HWND, s: &Scene) {
     }
 }
 
-unsafe fn words(w: i32, h: i32, bits: *const u8, s: &Scene) {
+fn item_labels(s: &Scene, mut draw: impl FnMut(&str, Rect, bool)) {
+    let l = &s.layout;
+    for (i, item) in s.items.iter().enumerate() {
+        let c = l.cell(s.cells.get(i).copied().unwrap_or(i));
+        if c.y + c.h <= l.top() || c.y >= l.end() {
+            continue;
+        }
+        if l.view == View::Icons {
+            let (margin, offset, height) = match l.desktop_line {
+                Some(line) => (l.px(2), l.px(1), 2 * line),
+                None => (l.px(1), l.px(2), l.with_text(0, 33)),
+            };
+            let r = Rect { x: c.x + margin, y: c.y + l.icon() + l.gap_px() + offset, w: c.w - 2 * margin, h: height };
+            draw(&item.name, r, true);
+        } else {
+            let x = c.x + l.label_left();
+            let mut right = c.x + c.w;
+            if l.view == View::Details {
+                let cols = l.details((c.x - l.cell(0).x) / c.w);
+                for (col, value) in [(cols[1], item.size_text()), (cols[2], item.date_text())] {
+                    draw(&value, Rect { x: col.x + l.px(4), y: c.y, w: (col.w - l.px(6)).max(1), h: c.h }, false);
+                }
+                right = cols[0].x + cols[0].w;
+            }
+            draw(&item.name, Rect { x, y: c.y, w: (right - x - l.label_right()).max(1), h: c.h }, false);
+        }
+    }
+}
+
+unsafe fn words(w: i32, h: i32, bits: *const u8, s: &Scene, native: bool) {
     let l = &s.layout;
     let (mut image, mut g) = (std::ptr::null_mut(), std::ptr::null_mut());
     // PixelFormat32bppPARGB
@@ -443,47 +474,9 @@ unsafe fn words(w: i32, h: i32, bits: *const u8, s: &Scene) {
         }
     }
     GdipSetClipRectI(g, 0, l.top(), if l.thumb().is_some() { w - l.px(15) } else { w }, l.end() - l.top(), CombineModeReplace);
-    for (i, item) in s.items.iter().enumerate() {
-        let c = l.cell(s.cells.get(i).copied().unwrap_or(i));
-        if c.y + c.h <= l.top() || c.y >= l.end() {
-            continue;
-        }
+    if !native {
         let size = l.with_text(0, 12) as f32;
-        if l.view == View::Icons {
-            let r = Rect { x: c.x + l.px(1), y: c.y + l.icon() + l.gap_px() + l.px(2), w: c.w - l.px(2), h: l.with_text(0, 33) };
-            text(g, s.look, &item.name, r, size, false, true, true, content);
-        } else {
-            let x = c.x + l.label_left();
-            let mut right = c.x + c.w;
-            if l.view == View::Details {
-                let cols = l.details((c.x - l.cell(0).x) / c.w);
-                for (col, value) in [(cols[1], item.size_text()), (cols[2], item.date_text())] {
-                    text(
-                        g,
-                        s.look,
-                        &value,
-                        Rect { x: col.x + l.px(4), y: c.y, w: (col.w - l.px(6)).max(1), h: c.h },
-                        size,
-                        false,
-                        false,
-                        false,
-                        content,
-                    );
-                }
-                right = cols[0].x + cols[0].w;
-            }
-            text(
-                g,
-                s.look,
-                &item.name,
-                Rect { x, y: c.y, w: (right - x - l.label_right()).max(1), h: c.h },
-                size,
-                false,
-                false,
-                false,
-                content,
-            );
-        }
+        item_labels(s, |name, r, grid| text(g, s.look, name, r, size, false, grid, grid, content));
     }
     if let Some(n) = s.note {
         let r = Rect { x: l.px(16), y: l.top() + l.px(20), w: w - l.px(32), h: (h - l.title_h() - l.px(24)).max(1) };
@@ -511,6 +504,7 @@ mod tests {
                     let layout = Layout {
                         columns: [200, 75, 150],
                         name_width: 0,
+                        desktop_line: None,
                         manual: None,
                         column_height: 20,
                         bottom,
@@ -599,6 +593,7 @@ mod tests {
             let layout = Layout {
                 columns: [200, 75, 150],
                 name_width: 0,
+                desktop_line: None,
                 manual: None,
                 column_height: 20,
                 bottom: true,

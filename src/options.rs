@@ -42,6 +42,7 @@ pub struct Options {
     pub cell_width: Option<i32>,
     pub font: Option<String>,
     pub font_size: Option<i32>,
+    pub desktop_labels: bool,
     pub title_size: Option<i32>,
     pub title_height: Option<i32>,
     // Keep existing layout files and backups compatible.

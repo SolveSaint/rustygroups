@@ -15,6 +15,7 @@ rustyfiles (sau de Explorer) și sub toate celelalte ferestre, inclusiv după Wi
 - Trage de titlu pentru a muta zona sau de margini pentru a o redimensiona. Toate cele patru laturi se pot alinia fără spații.
   În **Settings → Aliniere la** poți activa separat **Bara de activități**, **Marginile ecranului** și **Alte grupuri**.
   Toate trei sunt active implicit. Trage mai departe pentru a desprinde zona. Poți bloca poziția și dimensiunea din **Settings**.
+- Activează **Settings → Icons & text → Etichete desktop** pentru a folosi fontul și dimensiunea textului de pe desktop în toate cele trei moduri de afișare. Dezactivează opțiunea pentru a reveni la setările manuale.
 - În **Icons & text** poți alege dimensiunea pictogramelor, spațierea, fontul și dimensiunea etichetelor pentru toată zona. În **Title bar** poți schimba poziția, alinierea și dimensiunea titlului.
 - **Titlu:** alege marginea de sus sau de jos. La dublu clic, zona se strânge spre marginea aleasă.
 - **Colțuri:** dezactivează **Colțuri rotunjite** din Settings pentru margini drepte, inclusiv când zona este strânsă.
