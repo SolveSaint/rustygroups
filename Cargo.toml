@@ -1,6 +1,6 @@
 [package]
 name = "rustygroups"
-version = "0.9.0"
+version = "0.10.0"
 edition = "2021"
 license = "MIT"
 description = "Named zones on the desktop, for rustyfiles"
@@ -9,8 +9,10 @@ description = "Named zones on the desktop, for rustyfiles"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 windows-core = "0.58"
+# HyperGlass, rustyfiles' glass (its docs/addons.md). Its `windows` crate is a newer one, for which the GNU toolchain needs a dlltool:
+# GitHub's machines have one, tools/dlltool is a small one for a PC without.
+rf-glass = { git = "https://github.com/gelenmedya/rustyfiles", rev = "c870ec2b0" }
 
-# 0.58 ships its own import libraries, so the GNU toolchain links it without Visual Studio or dlltool.
 [dependencies.windows]
 version = "0.58"
 features = [

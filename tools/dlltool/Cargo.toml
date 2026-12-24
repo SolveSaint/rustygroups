@@ -1,0 +1,7 @@
+[package]
+name = "dlltool"
+version = "0.0.0"
+edition = "2021"
+[workspace]
+[dependencies]
+implib = "0.3"

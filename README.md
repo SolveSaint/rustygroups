@@ -10,6 +10,10 @@ Explorer) draws and under every other window, also after Win+D.
 
 ![Four zones on a desktop](assets/zones.png)
 
+In rustyfiles' look, here HyperGlass in its dark theme and Acrylic in its light one:
+
+![Zones with HyperGlass and with Acrylic](assets/look.png)
+
 ## Use
 
 - **Move:** drag the title. Near an edge of the screen or another zone it sticks; drag further and it comes free.
@@ -31,11 +35,17 @@ Explorer) draws and under every other window, also after Win+D.
   a few seconds.
 - **Show a folder…:** the zone shows a folder instead; what you drop on it then is **moved** into that folder (copied with Ctrl).
 - **Start with Windows:** right click. Off until you turn it on.
+- **Look:** the zones follow rustyfiles while they run (its `look.json`): theme and colours, accent, window material (Mica, Mica Alt,
+  Acrylic, Solid, HyperGlass), font and text size. Without that file they take the theme and the material from rustyfiles' settings, else
+  the theme from Windows. The opacity of each zone is your own; at 100 % the material shows best.
 - **Language:** right click. English or Romanian; Automatic follows rustyfiles, then Windows.
 
 ## What it leaves on your PC
 
 Settings are in `%APPDATA%\rustygroups\config.json`. It uses no network and does not update itself.
+
+With HyperGlass, the zones bend a live picture of the screen, as rustyfiles' own windows do. That picture is only drawn, never kept or sent.
+The glass rests while nothing happens to a zone. Before Windows 11 24H2, zones with glass may be missing from screenshots.
 
 When it closes, also with Windows, everything it hid is shown on the desktop again. After it was ended by force, start it again or run
 `rustygroups.exe --quit`. `rustygroups.exe --uninstall`, which rustyfiles runs on Remove, also takes away the start with Windows. The
@@ -46,7 +56,9 @@ of all users is hidden for every user of the PC while it is in a zone.
 
 ## Build
 
-With Rust's `x86_64-pc-windows-gnu` toolchain; nothing else is needed.
+With Rust's `x86_64-pc-windows-gnu` toolchain and a `dlltool` on the PATH, which HyperGlass needs. Without MinGW, the small one here does
+(`package.ps1` makes it when there is none): `cargo build --release --manifest-path tools/dlltool/Cargo.toml`, then add
+`tools/dlltool/target/release` to the PATH.
 
 ```powershell
 cargo test
@@ -60,4 +72,4 @@ RustyGroups is an independent project, not affiliated with Microsoft, Stardock o
 
 ## License
 
-MIT
+MIT. HyperGlass is rustyfiles' own, also MIT: see [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).

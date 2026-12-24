@@ -10,6 +10,8 @@ mod desktop;
 mod geom;
 mod items;
 mod lang;
+mod look;
+mod material;
 mod paint;
 mod transfer;
 mod zorder;
@@ -62,6 +64,14 @@ const TIMER_SETTLE: usize = 2;
 const TIMER_PEEK: usize = 3;
 /// Runs while such a zone is open, and closes it once the pointer has left.
 const TIMER_AWAY: usize = 4;
+/// Looks whether rustyfiles' look has changed.
+const TIMER_LOOK: usize = 5;
+/// Nothing has happened to the zone for a while: its glass goes to rest.
+const TIMER_REST: usize = 6;
+/// Glass at rest looks at the screen again: another wallpaper, say, comes without an event we could count on.
+const TIMER_FRESH: usize = 7;
+/// Long enough for the engine to start and for windows to finish opening and closing.
+const REST_AFTER: u32 = 2500;
 
 const MENU_OPEN: usize = 1;
 const MENU_CHOOSE: usize = 2;
@@ -106,6 +116,7 @@ struct App {
     scroll: i32,
     /// The size of the desktop's pictures.
     icon: i32,
+    under: material::Under,
     press: Option<Press>,
     settle: u32,
     motion: anim::Motion,
@@ -166,16 +177,18 @@ fn scale(hwnd: HWND) -> f32 {
 
 impl App {
     fn layout(&self, scale: f32) -> Layout {
-        let mut l = Layout { w: self.cfg.w, h: self.cfg.h, scale, icon: self.icon, count: self.items.len(), scroll: self.scroll };
+        let mut l = Layout { w: self.cfg.w, h: self.cfg.h, scale, icon: self.icon, text: look::now().percent, count: self.items.len(), scroll: self.scroll };
         l.h = l.title_h() + ((l.h - l.title_h()) as f32 * self.motion.open()).round() as i32;
         l.scroll = l.scroll.clamp(0, l.max_scroll());
         l
     }
-    /// Makes the zone as wide as `cols` columns; the side nearer to the edge of the screen stays.
+    /// Makes the zone as wide as `cols` columns. The left side stays, or the right one of a zone at the right edge of the screen: a
+    /// change there and back leaves the zone where it was.
     fn fit(&mut self, hwnd: HWND, cols: i32) {
         let (old, screen) = (self.cfg.rect(), area(self.cfg.rect()));
         let w = self.layout(scale(hwnd)).width(cols);
-        let right = screen.x + screen.w - (old.x + old.w) < old.x - screen.x;
+        let gap = screen.x + screen.w - (old.x + old.w);
+        let right = gap < 16 && gap < old.x - screen.x;
         self.cfg.set_rect(Rect { w, x: if right { old.x + old.w - w } else { old.x }, ..old });
     }
     /// Puts the items `paths` before the item that is now at place `at`, in the picture at once.
@@ -224,14 +237,19 @@ impl App {
         let layout = self.layout(scale(hwnd));
         self.scroll = layout.scroll;
         let empty = self.items.is_empty().then_some(t("Drop files, folders or shortcuts here", "Trage aici fișiere, foldere sau scurtături"));
+        let look = look::now();
+        let (opacity, place) = (self.cfg.opacity.min(100) as f32 / 100.0, Rect { w: layout.w, h: layout.h, ..self.cfg.rect() });
+        let material = self.under.ready(hwnd, &look, layout.px(8) as f32);
         paint::show(
             hwnd,
             &paint::Scene {
                 at: (self.cfg.x, self.cfg.y),
-                opacity: self.cfg.opacity.min(100) as f32 / 100.0,
+                opacity,
+                material,
                 seen: self.motion.seen(),
                 content: self.motion.open(),
                 layout,
+                look: &look,
                 title: &self.cfg.title,
                 items: &self.items,
                 note: self.note.as_deref().or(empty),
@@ -241,6 +259,17 @@ impl App {
                 mark: self.mark,
             },
         );
+        if material {
+            self.under.place(hwnd, place, opacity * self.motion.seen());
+            self.stir(hwnd);
+        }
+    }
+    /// Something changed at or behind the zone: glass follows the screen for a moment.
+    fn stir(&mut self, hwnd: HWND) {
+        self.under.rest(false);
+        if self.under.restless() {
+            unsafe { SetTimer(hwnd, TIMER_REST, REST_AFTER, None) };
+        }
     }
     fn watch(&mut self, hwnd: HWND) {
         self.stop.store(true, Ordering::Relaxed);
@@ -305,6 +334,26 @@ impl App {
                 write(&s);
             }
         });
+    }
+}
+
+/// rustyfiles looks different now (or Windows, without it): all zones follow. They keep their columns, also with a larger text.
+fn follow_look() {
+    let Some(new) = look::changed() else { return };
+    let cols: Vec<_> = windows().into_iter().map(|h| (h, with(h, |a| a.layout(scale(h)).cols()).unwrap_or(1))).collect();
+    let wider = new.percent != look::now().percent;
+    look::set(new);
+    lang::apply();
+    for (h, cols) in cols {
+        if wider {
+            with(h, |a| {
+                a.fit(h, cols);
+                a.save();
+            });
+            bring_into_view(h);
+        } else {
+            with(h, |a| a.draw(h));
+        }
     }
 }
 
@@ -391,13 +440,14 @@ fn track(hwnd: HWND) {
 fn rename(hwnd: HWND) {
     let s = scale(hwnd);
     let px = |v: i32| (v as f32 * s).round() as i32;
-    let Some((r, title)) = with(hwnd, |a| (a.cfg.rect(), a.cfg.title.clone())) else { return };
+    let Some((r, l, title)) = with(hwnd, |a| (a.cfg.rect(), a.layout(s), a.cfg.title.clone())) else { return };
+    let face = wide(&look::now().font);
     let text = wide(title);
     unsafe {
         let style = WS_POPUP | WS_BORDER | WINDOW_STYLE(ES_AUTOHSCROLL as u32);
-        let (x, y, w, h) = (r.x + px(8), r.y + px(4), (r.w - px(16)).max(px(160)), px(24));
+        let (x, y, w, h) = (r.x + px(8), r.y + px(4), (r.w - px(16)).max(px(160)), l.title_h() - px(8));
         let Ok(e) = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_TOPMOST, w!("EDIT"), PCWSTR(text.as_ptr()), style, x, y, w, h, None, None, None, None) else { return };
-        let font = CreateFontW(-px(13), 0, 0, 0, FW_SEMIBOLD.0 as i32, 0, 0, 0, DEFAULT_CHARSET.0 as u32, 0, 0, CLEARTYPE_QUALITY.0 as u32, 0, w!("Segoe UI"));
+        let font = CreateFontW(-l.with_text(0, 13), 0, 0, 0, FW_SEMIBOLD.0 as i32, 0, 0, 0, DEFAULT_CHARSET.0 as u32, 0, 0, CLEARTYPE_QUALITY.0 as u32, 0, PCWSTR(face.as_ptr()));
         SendMessageW(e, WM_SETFONT, WPARAM(font.0 as usize), LPARAM(1));
         SendMessageW(e, EM_LIMITTEXT, WPARAM(60), LPARAM(0));
         let _ = SetWindowSubclass(e, Some(edit_proc), 1, hwnd.0 as usize);
@@ -895,6 +945,24 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
                 }
             });
         }
+        WM_TIMER if wp.0 == TIMER_REST => {
+            let _ = KillTimer(hwnd, TIMER_REST);
+            with(hwnd, |a| a.under.rest(true));
+        }
+        WM_TIMER if wp.0 == TIMER_FRESH => {
+            with(hwnd, |a| a.stir(hwnd));
+        }
+        // (one zone asks for all)
+        WM_TIMER if wp.0 == TIMER_LOOK => {
+            with(hwnd, |a| {
+                if a.under.failed() {
+                    a.draw(hwnd);
+                }
+            });
+            if windows().first() == Some(&hwnd) {
+                follow_look();
+            }
+        }
         WM_NAMED => named(hwnd, wp.0 != 0),
         WM_FRAME => {
             with(hwnd, |a| {
@@ -928,7 +996,18 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
                     let _ = KillTimer(hwnd, TIMER_SETTLE);
                 }
             }
-            zorder::settle(hwnd);
+            settle(hwnd);
+        }
+        // (nothing to do here while the zone is being drawn: that places the material itself)
+        WM_WINDOWPOSCHANGED => {
+            let p = &*(lp.0 as *const WINDOWPOS);
+            if p.flags.0 & (SWP_NOMOVE.0 | SWP_NOZORDER.0) != SWP_NOMOVE.0 | SWP_NOZORDER.0 && !zorder::MOVING.load(Ordering::Relaxed) {
+                with(hwnd, |a| {
+                    a.under.tuck(hwnd, a.cfg.rect());
+                    a.stir(hwnd);
+                });
+            }
+            return DefWindowProcW(hwnd, msg, wp, lp);
         }
         // a click must not bring the zone to the front: for rustyfiles that would be the end of Show Desktop
         WM_MOUSEACTIVATE => return LRESULT(MA_NOACTIVATE as isize),
@@ -994,6 +1073,9 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
             }
         }
         WM_DISPLAYCHANGE => bring_into_view(hwnd),
+        WM_SETTINGCHANGE if wp.0 as u32 == SPI_SETDESKWALLPAPER.0 => {
+            with(hwnd, |a| a.stir(hwnd));
+        }
         WM_DPICHANGED => {
             with(hwnd, |a| {
                 let cols = a.layout(scale(hwnd)).cols();
@@ -1117,7 +1199,25 @@ fn bring_into_view(hwnd: HWND) {
     unsafe {
         let _ = SetWindowPos(hwnd, None, r.x, r.y, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_SHOWWINDOW);
     }
-    zorder::settle(hwnd);
+    settle(hwnd);
+}
+
+/// Puts the zone, and its material under it, directly above the desktop.
+fn settle(hwnd: HWND) {
+    let moved = zorder::settle(hwnd);
+    with(hwnd, |a| {
+        a.under.tuck(hwnd, a.cfg.rect());
+        if moved {
+            a.stir(hwnd);
+        }
+    });
+}
+
+/// The wallpaper may be another now, or a window over the zone has moved.
+fn stir_all() {
+    for h in windows() {
+        with(h, |a| a.stir(h));
+    }
 }
 
 /// The front window changed, or a window was minimized or restored: rustyfiles may be about to raise or lower its desktop.
@@ -1126,6 +1226,7 @@ unsafe extern "system" fn on_event(_: HWINEVENTHOOK, _: u32, _: HWND, _: i32, _:
         with(h, |a| a.settle = 15);
         SetTimer(h, TIMER_SETTLE, 80, None);
     }
+    stir_all();
 }
 
 /// Makes a zone's window and starts it.
@@ -1161,6 +1262,7 @@ fn create(cfg: Zone) -> Result<HWND, String> {
             mark: None,
             scroll: 0,
             icon: desktop::icon_size().unwrap_or(48),
+            under: Default::default(),
             press: None,
             settle: 0,
             motion: anim::Motion::new(),
@@ -1184,6 +1286,8 @@ fn create(cfg: Zone) -> Result<HWND, String> {
         });
         SetTimer(hwnd, TIMER_AWAY, 300, None);
         SetTimer(hwnd, TIMER_SLOW, 3000, None);
+        SetTimer(hwnd, TIMER_LOOK, 1000, None);
+        SetTimer(hwnd, TIMER_FRESH, 60_000, None);
         let target: IDropTarget = transfer::Target { hwnd, over: WM_OVER, dropped: WM_DROPPED, usable: Default::default(), grouping }.into();
         RegisterDragDrop(hwnd, &target).map_err(err)?;
         Ok(hwnd)
@@ -1207,6 +1311,9 @@ fn main() {
 fn run() -> Result<(), String> {
     let err = |e: windows::core::Error| e.to_string();
     let leave = std::env::args().any(|a| a == "--quit" || a == "--uninstall");
+    if let Some(l) = look::changed() {
+        look::set(l);
+    }
     lang::apply();
     let (class_name, mutex_name) = names();
     if std::env::args().any(|a| a == "--uninstall") {
@@ -1250,10 +1357,11 @@ fn run() -> Result<(), String> {
         let module = GetModuleHandleW(None).map_err(err)?;
         let class = WNDCLASSW { style: CS_DBLCLKS, lpfnWndProc: Some(proc), hInstance: module.into(), lpszClassName: class_name, ..Default::default() };
         RegisterClassW(&class);
+        material::register();
         for z in zones {
             create(z)?;
         }
-        for (a, b) in [(EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND), (EVENT_SYSTEM_MINIMIZESTART, EVENT_SYSTEM_MINIMIZEEND)] {
+        for (a, b) in [(EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND), (EVENT_SYSTEM_MINIMIZESTART, EVENT_SYSTEM_MINIMIZEEND), (EVENT_SYSTEM_MOVESIZEEND, EVENT_SYSTEM_MOVESIZEEND)] {
             SetWinEventHook(a, b, None, Some(on_event), 0, 0, WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS);
         }
 

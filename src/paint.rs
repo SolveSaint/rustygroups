@@ -1,8 +1,9 @@
 //! Draws the zone into a premultiplied picture and hands it to Windows as a per-pixel transparent window.
 
 use crate::geom::{Layout, Rect};
-use crate::items::{Item, Picture};
-use windows::core::w;
+use crate::items::{wide, Item, Picture};
+use crate::look::{Ink, Look};
+use windows::core::{w, PCWSTR};
 use windows::Win32::Foundation::{COLORREF, HWND, POINT, SIZE};
 use windows::Win32::Graphics::Gdi::*;
 use windows::Win32::Graphics::GdiPlus::*;
@@ -13,11 +14,14 @@ pub struct Scene<'a> {
     pub at: (i32, i32),
     /// The background, 0..=1.
     pub opacity: f32,
+    /// Windows' material is under it (`material.rs`).
+    pub material: bool,
     /// How much of the zone is seen: at 0 only a faint outline marks its place.
     pub seen: f32,
     /// How much of the names and icons is seen: at 0 there is only the title.
     pub content: f32,
     pub layout: Layout,
+    pub look: &'a Look,
     pub title: &'a str,
     pub items: &'a [Item],
     pub note: Option<&'a str>,
@@ -95,17 +99,21 @@ pub fn start() {
     }
 }
 
-/// White text with a soft dark copy under it, readable on any wallpaper.
-unsafe fn text(g: *mut GpGraphics, s: &str, r: Rect, size: f32, bold: bool, centre: bool, lines: bool, k: f32) {
+/// Text with a soft copy of the opposite brightness under it, readable on any wallpaper.
+unsafe fn text(g: *mut GpGraphics, look: &Look, s: &str, r: Rect, size: f32, bold: bool, centre: bool, lines: bool, k: f32) {
     let s: Vec<u16> = s.encode_utf16().collect();
     let (mut family, mut font, mut fmt) = (std::ptr::null_mut(), std::ptr::null_mut(), std::ptr::null_mut());
-    GdipCreateFontFamilyFromName(w!("Segoe UI"), std::ptr::null_mut(), &mut family);
+    let name = wide(&look.font);
+    // (GDI+ knows no fonts but TrueType's)
+    if GdipCreateFontFamilyFromName(PCWSTR(name.as_ptr()), std::ptr::null_mut(), &mut family) != Status(0) {
+        GdipCreateFontFamilyFromName(w!("Segoe UI"), std::ptr::null_mut(), &mut family);
+    }
     GdipCreateFont(family, size, if bold { 1 } else { 0 }, UnitPixel, &mut font);
     GdipCreateStringFormat(if lines { 0 } else { StringFormatFlagsNoWrap.0 }, 0, &mut fmt);
     GdipSetStringFormatAlign(fmt, if centre { StringAlignmentCenter } else { StringAlignmentNear });
     GdipSetStringFormatLineAlign(fmt, if lines { StringAlignmentNear } else { StringAlignmentCenter });
     GdipSetStringFormatTrimming(fmt, StringTrimmingEllipsisCharacter);
-    for (rgb, alpha, d) in [(0u32, 160.0, 1.0f32), (0xff_ffff, 255.0, 0.0)] {
+    for (rgb, alpha, d) in [(look.shadow(), 160.0, 1.0f32), (look.text.rgb, 255.0 * look.text.alpha, 0.0)] {
         let colour = (((alpha * k) as u32) << 24) | rgb;
         let mut brush = std::ptr::null_mut();
         GdipCreateSolidFill(colour, &mut brush);
@@ -125,25 +133,37 @@ const LEAST: f32 = 1.0 / 255.0;
 const TRACE_LINE: f32 = 0.16;
 const TRACE_FILL: f32 = 0.05;
 
+/// rustyfiles' lines and shades are made for its solid windows; over a wallpaper that shows through they are not to fade below this.
+fn seen(i: Ink, least: f32) -> f32 {
+    i.alpha.max(least)
+}
+
 fn shapes(c: &mut Canvas, s: &Scene) {
     let between = |hidden: f32, shown: f32| hidden + (shown - hidden) * s.seen;
     let content = s.content * s.seen;
     let l = &s.layout;
     let whole = Rect { x: 0, y: 0, w: l.w, h: l.h };
-    let radius = l.px(10) as f32;
+    // (Windows rounds the material's corners by 8)
+    let radius = l.px(if s.material { 8 } else { 10 }) as f32;
     let line = l.px(1).max(1);
     let inner = Rect { x: line, y: line, w: l.w - 2 * line, h: l.h - 2 * line };
     // the outline is the larger shape showing around the smaller one
-    c.round(whole, radius, 0xffffff, between(TRACE_LINE, if s.drop { 0.75 } else { 0.22 }), 0);
+    let (line_rgb, line_alpha) = if s.drop { (s.look.accent, 0.75) } else { (s.look.border.rgb, seen(s.look.border, 0.22)) };
+    c.round(whole, radius, line_rgb, between(TRACE_LINE, line_alpha), 0);
     clear(c, inner, radius - line as f32);
-    c.round(inner, radius - line as f32, if s.drop { 0x24415f } else { 0x16181d }, between(TRACE_FILL, if s.drop { s.opacity.max(0.6) } else { s.opacity.max(LEAST) }), 0);
+    let (fill, alpha) = if s.drop {
+        (s.look.target(), s.opacity.max(0.6))
+    } else {
+        (s.look.window.rgb, (s.opacity * if s.material { s.look.window.alpha } else { 1.0 }).max(LEAST))
+    };
+    c.round(inner, radius - line as f32, fill, between(TRACE_FILL, alpha), 0);
     if content == 0.0 {
         return;
     }
     for x in inner.x + l.px(10)..inner.x + inner.w - l.px(10) {
         let i = ((l.title_h() - 1) * c.w + x) as usize;
         if x >= 0 && x < c.w && i < c.px.len() {
-            c.px[i] = over(c.px[i], tint(0xffffff, 0.14 * content));
+            c.px[i] = over(c.px[i], tint(s.look.divider.rgb, seen(s.look.divider, 0.14) * content));
         }
     }
     for (i, item) in s.items.iter().enumerate() {
@@ -151,18 +171,24 @@ fn shapes(c: &mut Canvas, s: &Scene) {
         if cell.y + cell.h <= l.title_h() || cell.y >= l.h {
             continue;
         }
-        let shade = if s.selected == Some(i) { 0.24 } else if s.hover == Some(i) { 0.12 } else { 0.0 };
-        if shade > 0.0 {
+        let shade = if s.selected == Some(i) {
+            Some((s.look.selection.rgb, seen(s.look.selection, 0.2)))
+        } else if s.hover == Some(i) {
+            Some((s.look.hover.rgb, seen(s.look.hover, 0.1)))
+        } else {
+            None
+        };
+        if let Some((rgb, alpha)) = shade {
             let m = l.px(2);
             let r = Rect { x: cell.x + m, y: cell.y + m, w: cell.w - 2 * m, h: cell.h - 2 * m };
-            c.round(r, l.px(6) as f32, 0xffffff, shade * content, l.title_h());
+            c.round(r, l.px(6) as f32, rgb, alpha * content, l.title_h());
         }
         if let Some(p) = &item.icon {
             c.picture(p, cell.x + (cell.w - p.w) / 2, cell.y + l.px(6) + (l.icon() - p.h) / 2, l.title_h(), content);
         }
     }
     if let Some(m) = s.mark {
-        c.round(m, 1.0, 0x6cb6ff, 0.95 * content, l.title_h());
+        c.round(m, 1.0, s.look.accent, 0.95 * content, l.title_h());
     }
 }
 
@@ -221,7 +247,7 @@ unsafe fn words(w: i32, h: i32, bits: *const u8, s: &Scene) {
     GdipGetImageGraphicsContext(image as *mut GpImage, &mut g);
     GdipSetTextRenderingHint(g, TextRenderingHintAntiAliasGridFit);
     let title = Rect { x: l.px(12), y: 0, w: w - l.px(24), h: l.title_h() };
-    text(g, s.title, title, l.px(13) as f32, true, false, false, s.seen);
+    text(g, s.look, s.title, title, l.with_text(0, 13) as f32, true, false, false, s.seen);
     let content = s.content * s.seen;
     if content == 0.0 {
         GdipDeleteGraphics(g);
@@ -232,13 +258,13 @@ unsafe fn words(w: i32, h: i32, bits: *const u8, s: &Scene) {
     for (i, item) in s.items.iter().enumerate() {
         let c = l.cell(i);
         if c.y + c.h > l.title_h() && c.y < h {
-            let r = Rect { x: c.x + l.px(2), y: c.y + l.px(l.icon + 8), w: c.w - l.px(4), h: l.px(35) };
-            text(g, &item.name, r, l.px(12) as f32, false, true, true, content);
+            let r = Rect { x: c.x + l.px(2), y: c.y + l.px(l.icon + 8), w: c.w - l.px(4), h: l.with_text(0, 35) };
+            text(g, s.look, &item.name, r, l.with_text(0, 12) as f32, false, true, true, content);
         }
     }
     if let Some(n) = s.note {
         let r = Rect { x: l.px(16), y: l.title_h() + l.px(20), w: w - l.px(32), h: (h - l.title_h() - l.px(24)).max(1) };
-        text(g, n, r, l.px(12) as f32, false, true, true, content);
+        text(g, s.look, n, r, l.with_text(0, 12) as f32, false, true, true, content);
     }
     GdipDeleteGraphics(g);
     GdipDisposeImage(image as *mut GpImage);

@@ -58,6 +58,8 @@ pub struct Layout {
     pub scale: f32,
     /// The size of the pictures at 96 dpi: the desktop's own.
     pub icon: i32,
+    /// The size of the text, in percent of the usual.
+    pub text: i32,
     pub count: usize,
     pub scroll: i32,
 }
@@ -66,8 +68,12 @@ impl Layout {
     pub fn px(&self, v: i32) -> i32 {
         (v as f32 * self.scale).round() as i32
     }
+    /// `v` that does not change with the text, and `t` that does.
+    pub fn with_text(&self, v: i32, t: i32) -> i32 {
+        ((v as f32 + t as f32 * self.text as f32 / 100.0) * self.scale).round() as i32
+    }
     pub fn title_h(&self) -> i32 {
-        self.px(32)
+        self.with_text(14, 18)
     }
     pub fn icon(&self) -> i32 {
         self.px(self.icon)
@@ -77,13 +83,13 @@ impl Layout {
     }
     /// Around the picture there is as much room as on the desktop of rustyfiles (76 x 82 for a picture of 32).
     pub fn cell_h(&self) -> i32 {
-        self.px(self.icon + 50)
+        self.with_text(self.icon + 15, 35)
     }
     pub fn cols(&self) -> i32 {
         ((self.w - 2 * self.pad()) / self.cell_w()).max(1)
     }
     fn cell_w(&self) -> i32 {
-        self.px(self.icon + 44)
+        self.with_text(self.icon, 44)
     }
     /// The width that `cols` columns fill, with nothing left over.
     pub fn width(&self, cols: i32) -> i32 {
@@ -224,13 +230,13 @@ mod tests {
     use super::*;
 
     fn layout(count: usize) -> Layout {
-        Layout { w: 360, h: 240, scale: 1.0, icon: 32, count, scroll: 0 }
+        Layout { w: 360, h: 240, scale: 1.0, icon: 32, text: 100, count, scroll: 0 }
     }
 
     #[test]
     fn every_cell_is_hit_at_its_middle_and_stays_in_the_window() {
         for (scale, icon) in [(1.0, 32), (1.25, 48), (1.5, 32), (2.0, 48), (1.0, 96)] {
-            let l = Layout { w: 700, h: 900, scale, icon, count: 9, scroll: 0 };
+            let l = Layout { w: 700, h: 900, scale, icon, text: 100, count: 9, scroll: 0 };
             for i in 0..l.count {
                 let c = l.cell(i);
                 assert!(c.x >= 0 && c.x + c.w <= l.w, "{c:?}");
@@ -241,8 +247,8 @@ mod tests {
 
     #[test]
     fn columns_fill_the_width() {
-        for scale in [1.0, 1.25, 1.5] {
-            let l = Layout { scale, ..layout(9) };
+        for (scale, text) in [(1.0, 100), (1.25, 100), (1.5, 100), (1.0, 87), (1.25, 112), (1.5, 125)] {
+            let l = Layout { scale, text, ..layout(9) };
             for w in 0..900 {
                 let fit = Layout { w: l.snap(w), ..l };
                 assert_eq!(fit.width(fit.cols()), fit.w);
@@ -250,6 +256,8 @@ mod tests {
             }
         }
         assert_eq!(layout(1).width(1), 92);
+        let large = Layout { text: 125, ..layout(1) };
+        assert_eq!((layout(1).title_h(), layout(1).cell_h(), large.title_h(), large.cell_h()), (32, 82, 37, 91));
     }
 
     #[test]

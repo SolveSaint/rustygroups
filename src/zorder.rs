@@ -63,7 +63,9 @@ pub fn visible() -> Vec<Win> {
     let mut all: Vec<HWND> = Vec::new();
     unsafe {
         let _ = EnumWindows(Some(each), LPARAM(&mut all as *mut _ as isize));
-        let cover = |h: HWND| !GetPropW(h, w!("rustyfiles.DesktopCover")).is_invalid();
+        // (a test copy also takes a window of the test for the desktop; the user's zones do not)
+        let test = std::env::var_os("RUSTYGROUPS_CONFIG_DIR").is_some();
+        let cover = |h: HWND| !GetPropW(h, w!("rustyfiles.DesktopCover")).is_invalid() || test && !GetPropW(h, w!("RustyGroups.TestDesktop")).is_invalid();
 
         let shell = GetShellWindow();
         let mut out: Vec<Win> = all
@@ -93,9 +95,9 @@ pub fn visible() -> Vec<Win> {
 /// Set while [`settle`] moves the window itself: the window procedure then lets the request through as it is.
 pub static MOVING: AtomicBool = AtomicBool::new(false);
 
-/// Puts the window in its place if it is not there.
-pub fn settle(me: HWND) {
-    let Some(t) = target(&visible(), me.0 as isize) else { return };
+/// Puts the window in its place if it is not there; tells whether it was not.
+pub fn settle(me: HWND) -> bool {
+    let Some(t) = target(&visible(), me.0 as isize) else { return false };
     let put = |after: HWND| unsafe {
         let _ = SetWindowPos(me, after, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER);
     };
@@ -109,7 +111,9 @@ pub fn settle(me: HWND) {
         put(HWND(t as *mut _));
     }
     MOVING.store(false, Ordering::Relaxed);
+    true
 }
+
 #[cfg(test)]
 mod tests {
     use super::*;

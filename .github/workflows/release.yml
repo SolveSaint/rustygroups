@@ -20,6 +20,12 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: rustup toolchain install $env:RUSTUP_TOOLCHAIN --profile minimal
+      - name: A dlltool, if the machine has none
+        run: |
+          if (-not (Get-Command dlltool -ErrorAction SilentlyContinue)) {
+            cargo build --release --locked --manifest-path tools/dlltool/Cargo.toml
+            "$PWD\tools\dlltool\target\release" >> $env:GITHUB_PATH
+          }
       - run: cargo test --locked
 
   release:

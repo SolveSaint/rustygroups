@@ -25,6 +25,8 @@ rustyfiles (sau de Explorer) și sub toate celelalte ferestre, inclusiv după Wi
 - **Mai multe zone:** clic dreapta pe o zonă › Zonă nouă. Fiecare are numele, poziția, opacitatea și modul ei. O iconiță se trage
   direct dintr-o zonă în alta. Clic dreapta › Șterge zona readuce fișierele ei pe desktop; ultima zonă nu se poate șterge.
 - **Pornire automată:** clic dreapta › Pornește odată cu Windows. Oprită de la început; la dezinstalare se șterge singură.
+- **Aspectul:** zonele urmează rustyfiles din mers: tema și culorile, accentul, materialul ferestrelor (Mica, Mica Alt, Acrylic, Solid, HyperGlass), fontul și mărimea textului. Fără fișierul de aspect
+  al rustyfiles urmează tema și accentul din Windows. Opacitatea fiecărei zone rămâne a ta.
 - **Limba:** clic dreapta › Limbă (Language). Automat înseamnă limba din rustyfiles, apoi cea din Windows.
 - **Redenumire:** clic dreapta › Redenumește… (Enter păstrează, Esc renunță).
 - **Opacitate:** clic dreapta › Opacitate, de la 0% la 100%. Se schimbă doar fundalul, nu și iconițele.
@@ -42,3 +44,6 @@ de sistem protejate. O scurtătură a tuturor
 utilizatorilor nu se vede pe desktop la niciunul dintre ei cât timp este într-o zonă.
 
 Setările sunt în `%APPDATA%\rustygroups\config.json`.
+
+Cu HyperGlass, zonele îndoaie imaginea vie a ecranului, ca ferestrele rustyfiles. Imaginea e doar desenată, nu se păstrează și nu se
+trimite nicăieri. Înainte de Windows 11 24H2, zonele cu sticlă pot lipsi din capturile de ecran.

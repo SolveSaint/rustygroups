@@ -7,6 +7,15 @@ $root = $PSScriptRoot
 $cargo = "$env:USERPROFILE\.cargo\bin"
 if (Test-Path $cargo) { $env:PATH = "$cargo;$env:PATH" }
 
+# HyperGlass' crates need a dlltool, which Rust's GNU toolchain does not bring; without MinGW our own small one
+if (-not (Get-Command dlltool -ErrorAction SilentlyContinue)) {
+    $ErrorActionPreference = 'Continue'
+    cargo build --release --locked --manifest-path "$root\tools\dlltool\Cargo.toml"
+    if ($LASTEXITCODE -ne 0) { throw 'dlltool was not built' }
+    $ErrorActionPreference = 'Stop'
+    $env:PATH = "$root\tools\dlltool\target\release;$env:PATH"
+}
+
 # the crates' folder is named in the program's error texts: not with the name of whoever builds it
 $env:RUSTFLAGS = "--remap-path-prefix=$env:USERPROFILE=~"
 $ErrorActionPreference = 'Continue'   # cargo writes its progress to stderr
@@ -52,7 +61,7 @@ public static class Icon {
 [Icon]::Put($exe, "$root\assets\rustygroups.ico")
 
 $zip = "$dist\rustygroups-$version-x64.zip"
-Compress-Archive -Force -DestinationPath $zip -Path $exe, "$root\LICENSE", "$root\README.md"
+Compress-Archive -Force -DestinationPath $zip -Path $exe, "$root\LICENSE", "$root\THIRD-PARTY-NOTICES.md", "$root\README.md"
 Copy-Item -Force "$root\assets\rustygroups-256.png" $dist
 
 $text = [IO.File]::ReadAllText("$root\addon.json") | ConvertFrom-Json
@@ -69,7 +78,7 @@ $addon = [ordered]@{
 }
 if ($Repo) { $addon.icon = "$release/rustygroups-256.png" }
 $addon.summary = $text.summary; $addon.description = $text.description; $addon.usage = $text.usage
-if ($Repo) { $addon.screenshots = @("https://raw.githubusercontent.com/$Repo/v$version/assets/zones.png") }
+if ($Repo) { $addon.screenshots = @("https://raw.githubusercontent.com/$Repo/v$version/assets/zones.png", "https://raw.githubusercontent.com/$Repo/v$version/assets/look.png") }
 if ($Repo) {
     [IO.File]::WriteAllText("$dist\addons-entry.json", ($addon | ConvertTo-Json -Depth 6))
 } else {
