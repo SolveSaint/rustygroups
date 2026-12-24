@@ -19,7 +19,7 @@ use windows::Win32::UI::WindowsAndMessaging::SW_HIDE;
 
 pub const BIN: &str = "::{645FF040-5081-101B-9F08-00AA002F954E}";
 /// This PC, the user's files, Network, the Recycle Bin, Control Panel.
-const SYSTEM: [&str; 5] = [
+pub const SYSTEM: [&str; 5] = [
     "::{20D04FE0-3AEA-1069-A2D8-08002B30309D}",
     "::{59031A47-3F72-44A7-89C5-5595FE6B30EE}",
     "::{F02C1A0D-BE21-4350-88B0-7367FC96EF3C}",

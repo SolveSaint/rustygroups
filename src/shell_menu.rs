@@ -118,7 +118,7 @@ mod tests {
                 link.SetPath(PCWSTR(wide(&file).as_ptr())).unwrap();
                 link.cast::<IPersistFile>().unwrap().Save(PCWSTR(wide(&shortcut).as_ptr()), true).unwrap();
             }
-            for path in [file.as_path(), &dir, &shortcut, Path::new(desktop::BIN)] {
+            for path in [file.as_path(), dir.as_path(), shortcut.as_path()].into_iter().chain(desktop::SYSTEM.map(Path::new)) {
                 let popup = Popup::new(path, false).unwrap();
                 let count = GetMenuItemCount(popup.menu);
                 assert!(count > 0, "empty Windows menu for {path:?}");

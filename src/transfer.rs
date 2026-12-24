@@ -60,7 +60,7 @@ impl Target {
     unsafe fn set(&self, keys: MODIFIERKEYS_FLAGS, at: &POINTL, effect: *mut DROPEFFECT) -> DROPEFFECT {
         let e = if local_drag(self.hwnd) {
             DROPEFFECT_MOVE
-        } else if crate::over_bin(self.hwnd, POINT { x: at.x, y: at.y }) {
+        } else if crate::over_system_icon(self.hwnd, POINT { x: at.x, y: at.y }) {
             DROPEFFECT_NONE
         } else if self.usable.get() && self.grouping.get() {
             // (rarely, a source allows no link: what it allows is shown instead, and still nothing is moved)

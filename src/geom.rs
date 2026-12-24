@@ -18,6 +18,21 @@ pub const MIN_H: i32 = 72;
 use crate::options::View;
 
 impl Rect {
+    /// Resolve Auto from the expanded bounds, so the moving title cannot switch
+    /// direction during an animation. Full-height and floating groups follow the title.
+    pub fn collapses_down(self, area: Rect, screen: Rect, options: &crate::options::Options) -> bool {
+        if let Some(down) = options.collapse_down {
+            return down;
+        }
+        let top = [area, screen].iter().any(|r| self.y.abs_diff(r.y) <= 1);
+        let bottom = [area, screen].iter().any(|r| (self.y + self.h).abs_diff(r.y + r.h) <= 1);
+        if top == bottom {
+            options.bottom
+        } else {
+            bottom
+        }
+    }
+
     /// The saved rectangle always describes the expanded zone.
     pub fn visible(self, height: i32, bottom: bool) -> Self {
         Self { y: if bottom { self.y + self.h - height } else { self.y }, h: height, ..self }
@@ -709,6 +724,26 @@ mod tests {
         let large = Layout { scale: 2.0, w: 720, h: 480, ..l };
         let r = large.icon_highlight(large.cell(1), 150);
         assert_eq!((r.w, r.h), (150, 180));
+    }
+
+    #[test]
+    fn automatic_collapse_uses_the_current_screen_or_taskbar_edge_unless_overridden() {
+        let screen = Rect { x: -1920, y: -1080, w: 1920, h: 1080 };
+        let area = Rect { y: -1040, h: 992, ..screen };
+        let group = |y| Rect { x: -540, y, w: 300, h: 200 };
+        for bottom in [false, true] {
+            let mut o = crate::options::Options { bottom, ..Default::default() };
+            for (y, auto) in [(-1080, false), (-1040, false), (-800, bottom), (-249, true), (-248, true), (-200, true)] {
+                o.collapse_down = None;
+                assert_eq!(group(y).collapses_down(area, screen, &o), auto);
+                for down in [true, false] {
+                    o.collapse_down = Some(down);
+                    assert_eq!(group(y).collapses_down(area, screen, &o), down);
+                }
+            }
+            o.collapse_down = None;
+            assert_eq!(area.collapses_down(area, screen, &o), bottom);
+        }
     }
 
     #[test]

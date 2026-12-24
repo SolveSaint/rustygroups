@@ -79,7 +79,7 @@ pub fn wide(s: impl AsRef<std::ffi::OsStr>) -> Vec<u16> {
 /// What a zone shows.
 #[derive(Clone)]
 pub enum Source {
-    Folder(PathBuf, bool),
+    Folder(PathBuf, Vec<PathBuf>),
     /// These files, in this order; the folders are the ones to watch for changes to them.
     Files {
         files: Vec<PathBuf>,
@@ -94,7 +94,7 @@ pub fn watch(source: Source, icon: i32, hwnd: HWND, msg: u32, out: Shared) -> Ar
     std::thread::spawn(move || unsafe {
         let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
         let (mut dirs, has_bin) = match &source {
-            Source::Folder(f, bin) => (vec![f.clone()], *bin),
+            Source::Folder(f, icons) => (vec![f.clone()], icons.iter().any(|p| crate::desktop::is_bin(p))),
             Source::Files { files, watch } => (watch.clone(), files.iter().any(|f| crate::desktop::is_bin(f))),
         };
         dirs.truncate(64);
@@ -115,10 +115,8 @@ pub fn watch(source: Source, icon: i32, hwnd: HWND, msg: u32, out: Shared) -> Ar
                 }
             };
             let mut list = match &source {
-                Source::Folder(f, bin) => read(f, icon).map(|mut items| {
-                    if *bin {
-                        items.extend(look(Path::new(crate::desktop::BIN), true, icon));
-                    }
+                Source::Folder(f, icons) => read(f, icon).map(|mut items| {
+                    items.extend(icons.iter().filter_map(|p| look(p, true, icon)));
                     items
                 }),
                 Source::Files { files, .. } => {

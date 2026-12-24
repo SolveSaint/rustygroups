@@ -24,9 +24,15 @@ pub enum Sort {
 #[derive(Clone, Debug, PartialEq, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Options {
+    // Keep the original Recycle Bin flag readable by older builds and backups.
     pub recycle_bin: bool,
+    #[serde(skip_serializing_if = "std::collections::BTreeSet::is_empty")]
+    pub desktop_icons: std::collections::BTreeSet<String>,
     pub locked: bool,
     pub bottom: bool,
+    /// Auto follows the monitor edge, then the title bar away from the edges.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub collapse_down: Option<bool>,
     pub square_corners: bool,
     pub no_snap_taskbar: bool,
     pub no_snap_screen: bool,
@@ -56,6 +62,26 @@ pub struct Options {
     pub align: Option<i32>,
 }
 impl Options {
+    pub fn shows_icon(&self, icon: &str) -> bool {
+        if icon == crate::desktop::BIN {
+            self.recycle_bin
+        } else {
+            self.desktop_icons.contains(icon)
+        }
+    }
+    pub fn set_icon(&mut self, icon: &str, show: bool) {
+        if icon == crate::desktop::BIN {
+            self.recycle_bin = show;
+        } else if show {
+            self.desktop_icons.insert(icon.to_owned());
+        } else {
+            self.desktop_icons.remove(icon);
+        }
+    }
+    pub fn folder_icons(&self) -> Vec<PathBuf> {
+        // Resolve only the known Windows icons, even when loading a third-party backup.
+        crate::desktop::SYSTEM.into_iter().filter(|p| self.shows_icon(p)).map(PathBuf::from).collect()
+    }
     pub fn custom_grid(&self) -> bool {
         self.grid && self.view == View::Icons
     }

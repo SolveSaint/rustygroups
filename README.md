@@ -20,8 +20,9 @@ In rustyfiles' look, here HyperGlass in its dark theme and Acrylic in its light 
 - Selecting an item in a group clears the Windows desktop selection. Clicking a desktop icon, blank desktop space or another group clears the previous group selection. Icons use a desktop-sized highlight. List and Details highlight the row.
 - Drag the title to move a group or drag its edges to resize it. All four sides snap flush. Drag farther to pull free.
   Right-click the title bar and open **Settings → Snap to** to toggle **Taskbar**, **Screen edges** and **Other groups** independently.
-  All three are on by default. **Lock group** keeps the group in place.
-- **Title bar:** choose Top or Bottom in Settings. Double-click the title to collapse toward that edge.
+  All three are on by default. Right-click the title bar and choose **Lock group** to prevent moving or resizing.
+- **Settings → Title bar** places the title at the top or bottom. Double-click the title to collapse or expand the group.
+- **Settings → Collapse direction** controls where the collapsed bar rests. **Auto** follows the top or bottom edge of the screen or work area, including the taskbar. Away from both edges, or when touching both, it follows the title. **Up** and **Down** override Auto for this group, even after moving it.
 - **Corners:** turn off **Rounded corners** in Settings for square edges, including when collapsed.
 - In **Settings → View**, choose **Icons**, **List** or **Details**. List and Details measure the longest name and fill down, then across as the group widens. Each Details column repeats the sortable folder headings.
 - Drag a vertical divider in List or a header divider in Details to set widths, even in a locked group. Repeated columns share the same widths. Double-click a divider or choose **Auto-fit columns** to reset the current view. List and Details remember widths separately for each group.
@@ -38,8 +39,7 @@ In rustyfiles' look, here HyperGlass in its dark theme and Acrylic in its light 
   need the administrator's consent once, which gives your account only the right to change their attributes.
 - **Order:** drag an icon within the zone to change its order. In a folder, choose Sort by for automatic sorting.
   For fixed grid positions, enable **Manual layout** and drag icons to individual cells.
-- **Recycle Bin in a folder:** enable **Show Recycle Bin** in Settings. Double-click to open it. The icon updates
-  when the bin fills or empties. This leaves the desktop icon in place. External drops on the bin are ignored.
+- **Settings → Desktop icons** toggles This PC, User's Files, Network, Recycle Bin and Control Panel in each group. New icons here leave Windows desktop visibility unchanged. Removing an icon previously moved with **Add from desktop** returns it to the desktop. Double-click to open an icon. The Recycle Bin tracks its full and empty states. External drops on these icons are ignored.
 - **Layouts:** back up or restore zones, or import local Portals settings. Import reads Portals files without changing them.
   Each tab becomes a separate zone. Backups store settings and paths, so keep them private.
 - Drag an icon out of a desktop group to reveal it on the desktop. From a folder group, dragging to the desktop moves the item. Hold Ctrl to copy. Moving a shortcut leaves its target in place.

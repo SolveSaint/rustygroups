@@ -244,7 +244,7 @@ impl App {
         l
     }
     fn visible(&self, scale: f32) -> Rect {
-        self.cfg.rect().visible(self.layout(scale).h, self.cfg.options.bottom)
+        visible_rect(self.cfg.rect(), self.layout(scale).h, &self.cfg.options)
     }
     /// Puts the items `paths` before the item that is now at place `at`, in the picture at once.
     fn arrange(&mut self, paths: &[PathBuf], at: usize) {
@@ -311,7 +311,7 @@ impl App {
         self.scroll = layout.scroll;
         let empty =
             self.items.is_empty().then_some(t("Drop files, folders or shortcuts here", "Trage aici fișiere, foldere sau scurtături"));
-        let (opacity, place) = (self.cfg.opacity.min(100) as f32 / 100.0, self.cfg.rect().visible(layout.h, layout.bottom));
+        let (opacity, place) = (self.cfg.opacity.min(100) as f32 / 100.0, visible_rect(self.cfg.rect(), layout.h, &self.cfg.options));
         let radius = paint::corner_radius(&layout, &self.cfg.options, true);
         let material = !cfg!(test) && self.under.ready(hwnd, &look, radius);
         paint::show(
@@ -355,7 +355,7 @@ impl App {
         let icon = self.layout(scale(hwnd)).icon();
         self.grouping.set(self.cfg.folder.is_none());
         let source = match &self.cfg.folder {
-            Some(f) => items::Source::Folder(f.clone(), self.cfg.options.recycle_bin),
+            Some(f) => items::Source::Folder(f.clone(), self.cfg.options.folder_icons()),
             None => {
                 let files: Vec<PathBuf> = self.cfg.members.iter().map(|m| m.path.clone()).collect();
                 let mut watch = desktop::folders();
@@ -376,7 +376,7 @@ impl App {
         let folders = desktop::folders();
         let mut todo = Vec::new();
         for m in &mut self.cfg.members {
-            if !desktop::is_on(&m.path, &folders) {
+            if m.display_only || !desktop::is_on(&m.path, &folders) {
                 continue;
             }
             if desktop::is_hidden(&m.path) == Some(false) {
@@ -395,7 +395,7 @@ impl App {
         todo
     }
     fn release(&mut self, path: &Path) {
-        if let Some(i) = self.cfg.members.iter().position(|m| m.path == path) {
+        if let Some(i) = self.cfg.members.iter().position(|m| config::same(&m.path, path)) {
             let m = self.cfg.members.remove(i);
             if m.ours {
                 desktop::show(&m.path, m.system);
@@ -516,13 +516,13 @@ fn hit_at(hwnd: HWND, p: POINT, context: bool) -> Hit {
     .unwrap_or(Hit::Empty)
 }
 
-// External drops on a bin should never move files into the displayed folder.
-fn over_bin(hwnd: HWND, mut p: POINT) -> bool {
+// External drops on virtual desktop icons should never move files into the displayed folder.
+fn over_system_icon(hwnd: HWND, mut p: POINT) -> bool {
     unsafe {
         let _ = ScreenToClient(hwnd, &mut p);
     }
     if let Hit::Item(i) = hit(hwnd, p) {
-        return with(hwnd, |a| a.items.get(i).is_some_and(|item| desktop::is_bin(&item.path))).unwrap_or(false);
+        return with(hwnd, |a| a.items.get(i).is_some_and(|item| desktop::is_system(&item.path))).unwrap_or(false);
     }
     false
 }
@@ -543,7 +543,7 @@ fn track(hwnd: HWND) {
 fn rename(hwnd: HWND) {
     let s = scale(hwnd);
     let px = |v: i32| (v as f32 * s).round() as i32;
-    let Some((r, l, title)) = with(hwnd, |a| (a.cfg.rect(), a.layout(s), a.cfg.title.clone())) else { return };
+    let Some((r, l, title)) = with(hwnd, |a| (a.visible(s), a.layout(s), a.cfg.title.clone())) else { return };
     let face = wide(&look::now().font);
     let text = wide(title);
     unsafe {
@@ -624,6 +624,14 @@ fn named(hwnd: HWND, keep: bool) {
     }
 }
 
+fn visible_rect(r: Rect, height: i32, options: &options::Options) -> Rect {
+    if r.h == height {
+        return r;
+    }
+    let (work, screen) = monitor_bounds(r);
+    r.visible(height, r.collapses_down(work, screen, options))
+}
+
 /// The nearest monitor's work area.
 fn area(r: Rect) -> Rect {
     monitor_bounds(r).0
@@ -641,9 +649,10 @@ fn monitor_bounds(r: Rect) -> (Rect, Rect) {
 
 /// Opens an item; a folder goes straight to rustyfiles when it is installed.
 fn open(path: &Path, is_dir: bool) {
-    if desktop::is_bin(path) {
+    if let Some(icon) = desktop::SYSTEM.into_iter().find(|p| config::same(Path::new(p), path)) {
+        let arg = wide(format!("shell:{icon}"));
         unsafe {
-            ShellExecuteW(None, PCWSTR::null(), w!("explorer.exe"), w!("shell:RecycleBinFolder"), PCWSTR::null(), SW_SHOWNORMAL);
+            ShellExecuteW(None, PCWSTR::null(), w!("explorer.exe"), PCWSTR(arg.as_ptr()), PCWSTR::null(), SW_SHOWNORMAL);
         }
         return;
     }
@@ -946,7 +955,7 @@ fn take(path: &Path, to: HWND) -> Option<Member> {
     let mut found = None;
     for h in windows().into_iter().filter(|h| *h != to) {
         with(h, |a| {
-            if let Some(i) = a.cfg.members.iter().position(|m| config::same(&m.path, path)) {
+            if let Some(i) = a.cfg.members.iter().position(|m| !m.display_only && config::same(&m.path, path)) {
                 found = Some(a.cfg.members.remove(i));
                 a.save();
                 a.watch(h);
@@ -976,8 +985,11 @@ fn slot(hwnd: HWND) -> usize {
 /// Groups `paths` in the zone, at place `at`.
 fn group(hwnd: HWND, paths: Vec<PathBuf>, at: usize) {
     let all = paths.clone();
-    let new = paths.into_iter().map(|p| take(&p, hwnd).unwrap_or(Member { path: p, ours: false, system: false })).collect();
+    let new =
+        paths.into_iter().map(|p| take(&p, hwnd).unwrap_or(Member { path: p, ours: false, system: false, display_only: false })).collect();
     with(hwnd, |a| {
+        // A real desktop item takes precedence over a display-only icon.
+        a.cfg.members.retain(|m| !m.display_only || !all.iter().any(|p| config::same(p, &m.path)));
         config::adopt(&mut a.cfg.members, new);
         a.arrange(&all, at);
         a.save();
@@ -1025,7 +1037,7 @@ fn mouse_move(hwnd: HWND, p: POINT) {
         let z = z.borrow();
         z.iter()
             .filter(|a| a.hwnd != hwnd.0 as isize)
-            .map(|a| a.cfg.rect().visible(a.rest(scale(HWND(a.hwnd as *mut _))), a.cfg.options.bottom))
+            .map(|a| visible_rect(a.cfg.rect(), a.rest(scale(HWND(a.hwnd as *mut _))), &a.cfg.options))
             .collect()
     });
     let targets = |r| {
@@ -1036,9 +1048,18 @@ fn mouse_move(hwnd: HWND, p: POINT) {
         Some(Press::Move { from, start }) => {
             // from where the pointer is, not from where the zone stuck: a further pull frees it
             let r = Rect { x: start.x + now.x - from.x, y: start.y + now.y - from.y, ..start };
-            let short = r.visible(a.rest(s), a.cfg.options.bottom);
-            let snap = targets(short).stick(short, &a.cfg.options);
-            Some(Rect { x: snap.x, y: r.y + snap.y - short.y, ..r })
+            let options = &a.cfg.options;
+            if !a.collapsed() {
+                return Some(targets(r).stick(r, options));
+            }
+            // Drag the visible bar from its original edge. Resolve the destination
+            // anchor after snapping, so crossing monitors or edges keeps the bar under the pointer.
+            let bar = visible_rect(start, a.rest(s), options);
+            let moved = Rect { x: r.x, y: bar.y + now.y - from.y, ..bar };
+            let snap = targets(moved).stick(moved, options);
+            let (work, screen) = monitor_bounds(snap);
+            let down = snap.collapses_down(work, screen, options);
+            Some(Rect { x: snap.x, y: if down { snap.y + snap.h - r.h } else { snap.y }, ..r })
         }
         Some(Press::Size { from, start, edges }) => {
             let (min_w, min_h) = ((88.0 * s) as i32, (geom::MIN_H as f32 * s) as i32);
@@ -1080,10 +1101,12 @@ fn mouse_move(hwnd: HWND, p: POINT) {
         clear_selection(None);
         match release {
             Ok(transfer::Release::Desktop) if !grouped => {
-                if desktop::is_bin(&path) {
-                    if with(hwnd, |a| a.cfg.options.recycle_bin) == Some(true) {
-                        settings::handle(hwnd, 36);
-                    }
+                if desktop::is_system(&path) {
+                    with(hwnd, |a| {
+                        a.cfg.options.set_icon(&path.to_string_lossy(), false);
+                        a.save();
+                        a.watch(hwnd);
+                    });
                 } else if let Some(folder) = desktop::user_folder() {
                     transfer::move_out(path, folder);
                 } else {
@@ -1099,7 +1122,21 @@ fn mouse_move(hwnd: HWND, p: POINT) {
             }
             Ok(transfer::Release::Zone(to)) => {
                 let to = HWND(to as *mut _);
-                group(to, vec![path], slot(to));
+                let at = slot(to);
+                if with(hwnd, |a| a.cfg.members.iter().any(|m| m.display_only && m.path == path)) == Some(true) {
+                    with(to, |a| {
+                        config::adopt(&mut a.cfg.members, vec![Member::icon(path.clone())]);
+                        a.arrange(std::slice::from_ref(&path), at);
+                        a.save();
+                        a.watch(to);
+                    });
+                    with(hwnd, |a| {
+                        a.release(&path);
+                        a.watch(hwnd);
+                    });
+                } else {
+                    group(to, vec![path], at);
+                }
             }
             Ok(transfer::Release::Here) => {
                 let at = slot(hwnd);

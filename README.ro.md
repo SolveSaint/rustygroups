@@ -14,17 +14,18 @@ rustyfiles (sau de Explorer) și sub toate celelalte ferestre, inclusiv după Wi
 - Selectarea unui element din grup anulează selecția de pe desktop. Un clic pe desktop, chiar și pe un loc liber, sau în alt grup anulează selecția din grupul anterior.
 - Trage de titlu pentru a muta zona sau de margini pentru a o redimensiona. Toate cele patru laturi se pot alinia fără spații.
   În **Settings → Aliniere la** poți activa separat **Bara de activități**, **Marginile ecranului** și **Alte grupuri**.
-  Toate trei sunt active implicit. Trage mai departe pentru a desprinde zona. Poți bloca poziția și dimensiunea din **Settings**.
+  Toate trei sunt active implicit. Trage mai departe pentru a desprinde zona. Pentru a fixa poziția și dimensiunea, fă clic dreapta pe titlu și alege **Blochează grupul**.
 - **Settings → Icons & text → Margini (toate grupurile)** reglează spațiul deasupra primului rând și sub ultimul rând pentru grupurile existente și cele noi. **Default** restabilește aspectul inițial.
 - Activează **Settings → Icons & text → Etichete desktop** pentru a folosi fontul și dimensiunea textului de pe desktop în toate cele trei moduri de afișare. Dezactivează opțiunea pentru a reveni la setările manuale.
 - În **Icons & text** poți alege dimensiunea pictogramelor, spațierea, fontul și dimensiunea etichetelor pentru toată zona. În **Title bar** poți schimba poziția, alinierea și dimensiunea titlului.
-- **Titlu:** alege marginea de sus sau de jos. La dublu clic, zona se strânge spre marginea aleasă.
+- **Settings → Title bar** poziționează titlul sus sau jos. Cu dublu clic pe titlu, zona se restrânge sau se extinde.
+- **Settings → Direcție restrângere** stabilește unde se strânge zona. **Automat** urmează marginea de sus sau de jos a ecranului ori a zonei de lucru, inclusiv bara de activități. Dacă zona atinge ambele margini sau niciuna, urmează poziția titlului. **În sus** și **În jos** păstrează direcția aleasă chiar și după mutare.
 - **Colțuri:** dezactivează **Colțuri rotunjite** din Settings pentru margini drepte, inclusiv când zona este strânsă.
 - În **View** alege pictograme, listă sau detalii. Lățimea se adaptează la cel mai lung nume. Când lărgești zona, lista continuă în coloane noi, de sus în jos. Într-un folder, clic pe antet pentru sortare.
 - Trage de separatorul dintre coloane în listă sau în antetul detaliilor, chiar și într-o zonă blocată. Dublu clic pe separator sau **Auto-fit columns** restabilește lățimea automată. Fiecare zonă reține lățimile separat pentru listă și detalii.
 - **Ordine:** trage iconița în alt loc din zonă; o linie albastră arată unde ajunge. La fel când vine de pe desktop sau din altă zonă.
   Într-un folder poți alege sortarea automată din **Sort by**. Pentru poziții fixe și spații libere, activează **Manual layout**.
-- **Coșul de reciclare într-un folder:** activează **Show Recycle Bin**. Pictograma se actualizează automat și rămâne și pe desktop. Dublu clic pentru deschidere.
+- **Settings → Pictograme desktop** afișează separat în fiecare grup Acest PC, Fișierele utilizatorului, Rețea, Coș de reciclare și Panou de control. Adăugarea de aici păstrează vizibilitatea pe desktop. Eliminarea unei pictograme mutate prin **Adaugă de pe desktop** o readuce pe desktop. Coșul de reciclare își actualizează automat pictograma.
 - **Layouts:** salvează sau restaurează configurația zonelor ori importă setările din Portals. Fiecare filă devine o zonă separată.
 - **Adăugare:** trage iconițe de pe desktop în zonă. Fișierele **rămân în folderul Desktop**; zona doar le ascunde de pe desktop
   (atributele „ascuns” și „sistem”), ca să nu apară de două ori.

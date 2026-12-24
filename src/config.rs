@@ -14,6 +14,15 @@ pub struct Member {
     /// It had the "system" attribute before we hid it (a folder with an icon of its own can have it): it gets it back.
     #[serde(default)]
     pub system: bool,
+    /// A virtual icon added in Settings leaves the Windows desktop alone.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub display_only: bool,
+}
+
+impl Member {
+    pub fn icon(path: PathBuf) -> Self {
+        Self { path, ours: false, system: false, display_only: true }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -210,7 +219,7 @@ mod tests {
     #[test]
     fn a_saved_zone_comes_back_and_a_broken_file_is_not_replaced() {
         let d = std::env::temp_dir().join(format!("rustygroups-test-{}", std::process::id()));
-        let members = vec![Member { path: r"C:\d\Joc.lnk".into(), ours: true, system: false }];
+        let members = vec![Member { path: r"C:\d\Joc.lnk".into(), ours: true, system: false, display_only: false }];
         let c = Zone {
             options: Default::default(),
             title: "Școală".into(),
@@ -237,7 +246,7 @@ mod tests {
 
     #[test]
     fn a_file_is_grouped_once() {
-        let new = |v: &[&str]| v.iter().map(|p| Member { path: p.into(), ours: false, system: false }).collect::<Vec<_>>();
+        let new = |v: &[&str]| v.iter().map(|p| Member { path: p.into(), ours: false, system: false, display_only: false }).collect::<Vec<_>>();
         let mut m = Vec::new();
         adopt(&mut m, new(&[r"C:\d\A.lnk", r"C:\d\B.lnk"]));
         m[0].ours = true;
@@ -248,7 +257,7 @@ mod tests {
 
     #[test]
     fn an_item_is_put_before_another_or_last() {
-        let mut m: Vec<Member> = ["a", "b", "c", "d"].iter().map(|p| Member { path: p.into(), ours: true, system: false }).collect();
+        let mut m: Vec<Member> = ["a", "b", "c", "d"].iter().map(|p| Member { path: p.into(), ours: true, system: false, display_only: false }).collect();
         let mut put = |p: &str, before: Option<&str>| {
             place(&mut m, Path::new(p), before.map(Path::new));
             m.iter().map(|m| m.path.to_string_lossy().into_owned()).collect::<String>()

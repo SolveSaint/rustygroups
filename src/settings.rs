@@ -1,6 +1,22 @@
 //! Native per-window controls. Nothing is drawn over the zone name.
 use super::*;
 use options::{Sort, View};
+const DESKTOP_ICONS: [(usize, &str, &str, &str); 5] = [
+    (70, desktop::SYSTEM[0], "This PC", "Acest PC"),
+    (71, desktop::SYSTEM[1], "User's Files", "Fișierele utilizatorului"),
+    (72, desktop::SYSTEM[2], "Network", "Rețea"),
+    (36, desktop::BIN, "Recycle Bin", "Coș de reciclare"),
+    (73, desktop::SYSTEM[4], "Control Panel", "Panou de control"),
+];
+
+fn shows_icon(zone: &Zone, path: &str) -> bool {
+    if zone.folder.is_some() {
+        zone.options.shows_icon(path)
+    } else {
+        zone.members.iter().any(|m| config::same(&m.path, Path::new(path)))
+    }
+}
+
 const ICONS: &[i32] = &[16, 20, 24, 32, 40, 48, 56, 64, 80, 96];
 const PADDING: &[i32] = &[4, 6, 8, 10, 12, 16];
 const PADDING_MENU: usize = 1120;
@@ -26,8 +42,8 @@ fn numbers(m: HMENU, name: &str, base: usize, values: &[i32], value: Option<i32>
 }
 pub fn append(m: HMENU, z: &Zone, library: &themes::Library) {
     let o = &z.options;
+    check(m, 20, t("Lock group", "Blochează grupul"), o.locked);
     submenu(m, "Settings", |s| {
-        check(s, 20, "Lock group", o.locked);
         submenu(s, t("Snap to", "Aliniere la"), |p| {
             check(p, 60, t("Taskbar", "Bara de activități"), !o.no_snap_taskbar);
             check(p, 61, t("Screen edges", "Marginile ecranului"), !o.no_snap_screen);
@@ -38,6 +54,11 @@ pub fn append(m: HMENU, z: &Zone, library: &themes::Library) {
             check(p, 22, "Bottom", o.bottom);
             check(p, 23, "Center title", o.centered);
             numbers(p, "Title size", 1100, FONT_SIZES, o.title_size);
+        });
+        submenu(s, t("Collapse direction", "Direcție restrângere"), |p| {
+            check(p, 64, t("Auto", "Automat"), o.collapse_down.is_none());
+            check(p, 65, t("Up", "În sus"), o.collapse_down == Some(false));
+            check(p, 66, t("Down", "În jos"), o.collapse_down == Some(true));
         });
         entry(s, MF_SEPARATOR, 0, "");
         submenu(s, "View", |p| {
@@ -67,8 +88,12 @@ pub fn append(m: HMENU, z: &Zone, library: &themes::Library) {
                 });
             }
         });
+        submenu(s, t("Desktop icons", "Pictograme desktop"), |p| {
+            for (id, path, en, ro) in DESKTOP_ICONS {
+                check(p, id, t(en, ro), shows_icon(z, path));
+            }
+        });
         if z.folder.is_some() {
-            check(s, 36, "Show Recycle Bin", o.recycle_bin);
             submenu(s, "Sort by", |p| {
                 for (i, (mode, name)) in [
                     (Sort::Name, "Name"),
@@ -138,7 +163,8 @@ fn change(z: &mut Zone, id: usize) {
         }
         34 => o.grid = !o.grid,
         35 => o.positions.clear(),
-        36 => o.recycle_bin = !o.recycle_bin,
+        64 => o.collapse_down = None,
+        65 | 66 => o.collapse_down = Some(id == 66),
         37 => o.square_corners = !o.square_corners,
         38 => o.desktop_labels = !o.desktop_labels,
         60 => o.no_snap_taskbar = !o.no_snap_taskbar,
@@ -187,7 +213,8 @@ pub fn handle(hwnd: HWND, id: usize) -> bool {
         }
         return true;
     }
-    if !(20..=38).contains(&id) && !(50..=57).contains(&id) && !(60..=63).contains(&id) && !(1000..=1300).contains(&id) {
+    let icon = DESKTOP_ICONS.into_iter().find(|entry| entry.0 == id);
+    if icon.is_none() && !(20..=38).contains(&id) && !(50..=57).contains(&id) && !(60..=66).contains(&id) && !(1000..=1300).contains(&id) {
         return false;
     }
     with(hwnd, |a| {
@@ -195,7 +222,19 @@ pub fn handle(hwnd: HWND, id: usize) -> bool {
         if id == 31 && a.cfg.options.order.is_empty() {
             a.cfg.options.order = a.items.iter().map(|i| i.path.clone()).collect();
         }
-        change(&mut a.cfg, id);
+        if let Some((_, path, _, _)) = icon {
+            let shown = shows_icon(&a.cfg, path);
+            if a.cfg.folder.is_some() {
+                a.cfg.options.set_icon(path, !shown);
+            } else if shown {
+                // Restore the original only if "Add from desktop" hid it.
+                a.release(Path::new(path));
+            } else {
+                a.cfg.members.push(Member::icon(path.into()));
+            }
+        } else {
+            change(&mut a.cfg, id);
+        }
         if (27..=33).contains(&id) {
             a.cfg.options.grid = false;
         }
@@ -208,7 +247,7 @@ pub fn handle(hwnd: HWND, id: usize) -> bool {
         if (24..=33).contains(&id) {
             a.scroll = 0;
         }
-        if id == 36 || old_icon != a.layout(scale(hwnd)).icon() {
+        if icon.is_some() || old_icon != a.layout(scale(hwnd)).icon() {
             a.watch(hwnd);
         }
         a.save();

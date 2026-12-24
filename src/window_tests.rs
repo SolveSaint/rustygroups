@@ -275,11 +275,80 @@ fn hidden_desktop_windows() {
         assert!(bin_pixels().is_none());
         assert_eq!(std::fs::read_dir(&input).unwrap().count(), 1);
         println!("Verified empty -> full -> empty via simulated counts in a hidden window");
+        if with(h, |a| a.cfg.folder.as_deref() == Some(input.as_path())) == Some(true) {
+            let saved = config::load(&dir).unwrap();
+            let wait_for_icons = |count: usize| {
+                let limit = Instant::now() + Duration::from_secs(12);
+                loop {
+                    pump(50);
+                    if with(h, |a| {
+                        let icons: Vec<_> = a.items.iter().filter(|i| desktop::is_system(&i.path)).collect();
+                        icons.len() == count && icons.iter().all(|i| i.icon.is_some() && !i.name.is_empty() && !i.name.starts_with("::"))
+                    }) == Some(true)
+                    {
+                        break;
+                    }
+                    assert!(
+                        Instant::now() < limit,
+                        "missing system icons: {:?}",
+                        with(h, |a| a.items.iter().map(|i| (i.name.clone(), i.icon.is_some())).collect::<Vec<_>>())
+                    );
+                }
+            };
+            for folder in [true, false] {
+                with(h, |a| a.cfg.folder = folder.then(|| input.clone()));
+                let ids = [70, 71, 72, 36, 73];
+                for id in ids {
+                    assert!(settings::handle(h, id));
+                }
+                wait_for_icons(5);
+                let z = &config::load(&dir).unwrap()[0];
+                if folder {
+                    assert_eq!(z.options.folder_icons(), desktop::SYSTEM.map(PathBuf::from));
+                } else {
+                    assert_eq!(z.members.len(), 5);
+                    assert!(z.members.iter().all(|m| m.display_only && !m.ours));
+                }
+                let m = CreatePopupMenu().unwrap();
+                settings::append(m, z, &themes::library());
+                let choices = GetSubMenu(GetSubMenu(m, 1), 5);
+                assert_eq!(GetMenuItemCount(choices), 5);
+                for id in ids {
+                    let state = GetMenuState(choices, id as u32, MF_BYCOMMAND);
+                    assert_ne!(state, u32::MAX);
+                    assert_ne!(state & MF_CHECKED.0, 0);
+                }
+                DestroyMenu(m).unwrap();
+                if let Some(dest) = std::env::var_os("RG_TEST_PREVIEW") {
+                    CAPTURE.with(|p| p.replace(Some(PathBuf::from(dest).join(format!("desktop-icons-{folder}.png")))));
+                    with(h, |a| a.draw(h));
+                }
+                for id in ids {
+                    assert!(settings::handle(h, id));
+                }
+                wait_for_icons(0);
+            }
+            with(h, |a| {
+                a.cfg.folder = Some(input.clone());
+                a.save();
+                a.watch(h);
+            });
+            let limit = Instant::now() + Duration::from_secs(10);
+            while with(h, |a| a.items.is_empty()).unwrap() && Instant::now() < limit {
+                pump(50);
+            }
+            assert_eq!(saved, config::load(&dir).unwrap());
+            assert_eq!(std::fs::read_dir(&input).unwrap().count(), 1);
+            println!("Verified all five Windows desktop icons in both group types");
+        }
         let menu = CreatePopupMenu().unwrap();
         let zone = with(h, |a| a.cfg.clone()).unwrap();
         settings::append(menu, &zone, &themes::library());
-        assert_eq!(GetMenuItemCount(menu), 2);
-        let settings_menu = GetSubMenu(menu, 0);
+        assert_eq!(GetMenuItemCount(menu), 3);
+        assert_eq!(GetMenuItemID(menu, 0), 20);
+        assert_eq!(GetMenuState(menu, 20, MF_BYCOMMAND) & MF_CHECKED.0 != 0, zone.options.locked);
+        let settings_menu = GetSubMenu(menu, 1);
+        assert_eq!(GetMenuState(settings_menu, 20, MF_BYCOMMAND), u32::MAX);
         let checked = GetMenuState(settings_menu, 37, MF_BYCOMMAND);
         assert_ne!(checked, u32::MAX);
         assert_eq!(checked & MF_CHECKED.0 != 0, !zone.options.square_corners);
@@ -408,6 +477,7 @@ fn hidden_desktop_windows() {
         if !zone.options.locked {
             settings::handle(h, 20);
         }
+        settings::handle(h, 66);
         settings::handle(h, 22);
         with(h, |a| {
             a.cfg.rolled = false;
@@ -436,6 +506,7 @@ fn hidden_desktop_windows() {
         GetWindowRect(h, &mut expanded).unwrap();
         assert_eq!(expanded.top, r.y);
         assert_eq!(expanded.bottom, collapsed.bottom);
+        settings::handle(h, 65);
         settings::handle(h, 21);
         with(h, |a| {
             a.peek = false;
@@ -445,10 +516,62 @@ fn hidden_desktop_windows() {
         GetWindowRect(h, &mut collapsed).unwrap();
         assert_eq!(collapsed.top, r.y);
         assert!(collapsed.bottom < expanded.bottom);
+        // A top title can travel to the bottom edge, and vice versa.
+        settings::handle(h, 66);
+        pump(300);
+        GetWindowRect(h, &mut collapsed).unwrap();
+        assert_eq!(collapsed.bottom, r.y + r.h);
+        assert!(collapsed.top > r.y);
+        assert_eq!(config::load(&dir).unwrap()[0].options.collapse_down, Some(true));
+        with(h, |a| {
+            a.linger = 8;
+            a.open(h);
+        });
+        pump(450);
+        assert_eq!(hit_at(h, POINT { x: 60, y: 14 }, true), Hit::Title);
+        GetWindowRect(h, &mut expanded).unwrap();
+        assert_eq!((expanded.top, expanded.bottom), (r.y, r.y + r.h));
+        settings::handle(h, 22);
+        settings::handle(h, 65);
+        with(h, |a| {
+            a.peek = false;
+            a.draw(h);
+        });
+        pump(650);
+        GetWindowRect(h, &mut collapsed).unwrap();
+        assert_eq!(collapsed.top, r.y);
+        assert!(collapsed.bottom < expanded.bottom);
+        settings::handle(h, 64);
+        settings::handle(h, 21);
         let read = config::load(&dir).unwrap();
         assert_eq!(read.len(), total);
         assert!(read[0].options.locked && !read[0].options.bottom);
         assert_eq!(read[0].rect(), r);
+        assert_eq!(read[0].options.collapse_down, None);
+        // Test both opposite title/edge combinations on the actual monitor.
+        let work = area(r);
+        for down in [true, false] {
+            let y = if down { work.y + work.h - r.h } else { work.y };
+            with(h, |a| a.cfg.y = y);
+            settings::handle(h, if down { 21 } else { 22 });
+            pump(250);
+            GetWindowRect(h, &mut collapsed).unwrap();
+            if down {
+                assert_eq!(collapsed.bottom, work.y + work.h);
+            } else {
+                assert_eq!(collapsed.top, work.y);
+            }
+            settings::handle(h, if down { 65 } else { 66 });
+            pump(250);
+            GetWindowRect(h, &mut collapsed).unwrap();
+            if down {
+                assert_eq!(collapsed.top, y);
+            } else {
+                assert_eq!(collapsed.bottom, y + r.h);
+            }
+            settings::handle(h, 64);
+        }
+        println!("Verified automatic edges and manual overrides in a locked group");
         quit(h);
         assert!(windows().is_empty());
         OleUninitialize();
